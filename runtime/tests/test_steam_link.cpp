@@ -120,3 +120,68 @@ TEST_CASE("the reader reuses its answer until the recheck time has passed") {
     CHECK(answers.load() > 0);
     std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("the reader keeps the PC when SteamVR rolls the log over in a session") {
+    const auto dir = std::filesystem::temp_directory_path() / ("babble_steamlink_roll_" + std::to_string(getpid()));
+    std::filesystem::create_directories(dir);
+    const auto log = dir / "vrlink.txt";
+    const auto previous = dir / "vrlink.previous.txt";
+    const pid_t child = fork();
+    if (child == 0) {
+        execl("/bin/sleep", "vrlink", "20", static_cast<char *>(nullptr));
+        _exit(127);
+    }
+    REQUIRE(child > 0);
+    std::string cmdline;
+    for (int i = 0; i < 100 && cmdline.find("vrlink") == std::string::npos; i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::ifstream cmd("/proc/" + std::to_string(child) + "/cmdline");
+        std::getline(cmd, cmdline, '\0');
+    }
+    auto write = [](const std::filesystem::path &p, const std::string &text) {
+        std::ofstream out(p, std::ios::trunc);
+        out << text;
+    };
+    const std::string session = "x [Info] - vrlink 2.17.10 startup with PID=" + std::to_string(child) +
+                                ", config=/x\n"
+                                "x [Info] - UDPServerAddresses:\n"
+                                "x [Info] - \t10.0.0.9 *\n";
+    const std::string noise = "x [Info] - hand tracker pose\nx [Info] - hand tracker pose\n";
+    auto next_check = [] { std::this_thread::sleep_for(std::chrono::milliseconds(30)); };
+
+    SUBCASE("the reader saw the session before the roll over") {
+        steam_link::SteamLinkPc reader(log, std::chrono::milliseconds(20));
+        write(log, session);
+        CHECK(reader.live() == "10.0.0.9");
+        // The log rolls over, and then rolls over again, so no log has the session.
+        std::filesystem::rename(log, previous);
+        next_check();
+        CHECK(reader.live() == "10.0.0.9");   // No vrlink.txt for a moment.
+        write(log, noise);
+        next_check();
+        CHECK(reader.live() == "10.0.0.9");
+        std::filesystem::rename(log, previous);
+        write(log, noise + noise);
+        next_check();
+        CHECK(reader.live() == "10.0.0.9");
+        // A new session that has not logged its PC yet replaces the old one.
+        write(log, noise + "x [Info] - vrlink 2.17.10 startup with PID=999999999, config=/x\n");
+        next_check();
+        CHECK(reader.live() == std::nullopt);
+    }
+    SUBCASE("the runtime starts after the roll over") {
+        write(previous, session);
+        write(log, noise);
+        steam_link::SteamLinkPc reader(log, std::chrono::milliseconds(20));
+        CHECK(reader.live() == "10.0.0.9");
+    }
+    SUBCASE("the PC of an older session is not used for a newer one") {
+        write(log, session + "x [Info] - vrlink 2.17.10 startup with PID=" + std::to_string(child) + ", config=/x\n");
+        steam_link::SteamLinkPc reader(log, std::chrono::milliseconds(20));
+        CHECK(reader.live() == std::nullopt);
+    }
+
+    kill(child, SIGKILL);
+    waitpid(child, nullptr, 0);
+    std::filesystem::remove_all(dir);
+}

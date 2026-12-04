@@ -75,6 +75,28 @@ std::optional<int> session_pid(std::string_view text) {
 
 namespace {
 
+std::string read_file(const std::filesystem::path &path) {
+    std::ifstream in(path, std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+// vrlink.txt -> vrlink.previous.txt
+std::filesystem::path previous_log_path(const std::filesystem::path &log) {
+    std::filesystem::path p = log;
+    return p.replace_filename(log.stem().string() + ".previous" + log.extension().string());
+}
+
+// Returns the log from the line of the latest session's startup, or all of it if no line has a startup.
+std::string_view session_text(std::string_view text) {
+    const size_t at = text.rfind("startup with PID=");
+    if (at == std::string_view::npos)
+        return text;
+    const size_t line = text.rfind('\n', at);
+    return text.substr(line == std::string_view::npos ? 0 : line + 1);
+}
+
 std::filesystem::path default_log_path() {
     const char *home = getenv("HOME");
     return std::filesystem::path(home && *home ? home : "/home/steamos") / ".local/share/Steam/logs/vrlink.txt";
@@ -97,17 +119,24 @@ std::optional<std::string> SteamLinkPc::live() {
     std::error_code ec;
     const auto mtime = std::filesystem::last_write_time(log_path_, ec);
     const auto size = ec ? 0 : std::filesystem::file_size(log_path_, ec);
-    if (ec)
-        return answer_;   // If there is no Steam Link log, the headset never streamed.
-    if (mtime != log_mtime_ || size != log_size_) {
+    // A missing log keeps the last session: SteamVR can be between the move and the new log.
+    // If no log ever had a session, the headset never streamed.
+    if (!ec && (mtime != log_mtime_ || size != log_size_)) {
         log_mtime_ = mtime;
         log_size_ = size;
-        std::ifstream in(log_path_, std::ios::binary);
-        std::stringstream text;
-        text << in.rdbuf();
-        const std::string contents = text.str();
-        log_pc_ = streaming_pc(contents);
-        log_pid_ = session_pid(contents);
+        // SteamVR moves a full log to vrlink.previous.txt and starts a new one in the middle of a session.
+        // The new log does not repeat the session's startup and address lines, so look in the old log too.
+        std::string contents = read_file(log_path_);
+        if (!session_pid(contents))
+            contents = read_file(previous_log_path(log_path_)) + contents;
+        // Use the address of the latest session only, so that the PC and the PID always agree.
+        const auto pid = session_pid(contents);
+        const auto pc = streaming_pc(session_text(contents));
+        if (pid && (pc || pid != log_pid_)) {
+            log_pid_ = pid;
+            log_pc_ = pc;
+        }
+        // If no log has the session any more, keep the last PC until its vrlink process stops.
     }
     // The session is live if its vrlink process still runs.
     if (!log_pc_ || !log_pid_)
