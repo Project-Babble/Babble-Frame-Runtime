@@ -175,6 +175,7 @@ TEST_CASE("the SteamVR Settings section maps to live runtime settings") {
     CHECK((*d)["pipelines"]["eye"]["combine_dilation"] == true);
     CHECK((*d)["pipelines"]["eye"]["combine_squint"] == true);
     CHECK((*d)["sources"]["face"]["tracker_flip_h"] == true);   // The Babble tracker image is flipped by default.
+    CHECK((*d)["pipelines"]["face"]["calibration"]["mode"] == "raw");
     CHECK_FALSE((*d)["pipelines"]["face"].contains("mirror"));
     CHECK((*d)["dashboard"]["enabled"] == true);    // The Babble tab is on after a new install.
 #if BABBLE_FRUNK_MOUTH

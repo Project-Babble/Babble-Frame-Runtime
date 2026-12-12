@@ -361,28 +361,46 @@ TEST_CASE("the face One Euro filter passes the first sample and follows a step s
     CHECK(x[0] == 0.25f);
 }
 
-TEST_CASE("face calibration: auto scales by the session maximum, raw and manual clamp") {
+TEST_CASE("face calibration: auto scales continuously without spike latching, raw and manual clamp") {
     face::Calibration a(2, face::CalibMode::Auto);
     std::vector<float> x{0.3f, 0.8f};
     a.apply(x);
-    CHECK(x[0] == doctest::Approx(0.3f));   // The value is below the 0.5 seed, so it stays raw.
+    CHECK(x[0] == doctest::Approx(0.6f));   // Below the 0.5 seed, scaling by seed avoids a jump at 0.5.
     CHECK(x[1] == doctest::Approx(1.0f));   // The value is its own maximum.
-    x = {0.3f, 0.4f};
+    x = {0.49f, 0.4f};
     a.apply(x);
+    CHECK(x[0] == doctest::Approx(0.98f));  // Continuous across the 0.5 seed.
     CHECK(x[1] == doctest::Approx(0.5f));   // The result is 0.4 / 0.8.
-    x = {0.3f, 0.9f};
+    x = {0.51f, 0.9f};
     a.apply(x, false);                      // When the headset is not worn, the maximum does not change.
-    CHECK(x[1] == doctest::Approx(1.0f));   // The value is clamped.
-    a.reset();
+    CHECK(x[0] == doctest::Approx(1.0f));   // Clamped to 1.
+    CHECK(x[1] == doctest::Approx(1.0f));   // Clamped to 1, and max_[1] stays 0.8.
     x = {0.3f, 0.4f};
     a.apply(x);
-    CHECK(x[1] == doctest::Approx(0.4f));   // The reset removed the old maximum.
+    CHECK(x[1] == doctest::Approx(0.5f));
+    // Unbounded outlier spikes above 1.0 must clamp at 1.0 and not crush future outputs.
+    x = {4.5f, 3.0f};
+    a.apply(x);
+    CHECK(x[0] == 1.0f);
+    CHECK(x[1] == 1.0f);
+    x = {0.5f, 0.5f};
+    a.apply(x);
+    CHECK(x[0] == doctest::Approx(0.5f));
+    CHECK(x[1] == doctest::Approx(0.5f));
+    a.reset();
+    x = {0.25f, 0.4f};
+    a.apply(x);
+    CHECK(x[0] == doctest::Approx(0.5f));   // The reset restored the seed ceiling (0.5).
+    CHECK(x[1] == doctest::Approx(0.8f));
 
     face::Calibration raw(1, face::CalibMode::Raw);
     x = {1.4f};
     raw.apply(x);
     CHECK(x[0] == 1.0f);
     x = {-0.2f};
+    raw.apply(x);
+    CHECK(x[0] == 0.0f);
+    x = {NAN};
     raw.apply(x);
     CHECK(x[0] == 0.0f);
 
@@ -395,6 +413,8 @@ TEST_CASE("face calibration: auto scales by the session maximum, raw and manual 
     face::CalibMode mode;
     CHECK(face::parse_mode("auto", &mode));
     CHECK(mode == face::CalibMode::Auto);
+    CHECK(face::parse_mode("raw", &mode));
+    CHECK(mode == face::CalibMode::Raw);
     CHECK_FALSE(face::parse_mode("magic", &mode));
 }
 

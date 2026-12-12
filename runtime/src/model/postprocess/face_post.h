@@ -1,6 +1,6 @@
 #pragma once
 
-// This is the per-shape calibration for the Baballonia mono face model, after the One Euro filter.
+// This is the per-shape calibration for the Baballonia mono face model, before the One Euro filter.
 
 #include <cstddef>
 #include <cstdint>

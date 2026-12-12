@@ -57,8 +57,8 @@ bool BabbleMonoFace::init() {
         filter_ = std::make_unique<OneEuro>(face::kShapes.size(), *euro);
 
     const auto cal = cfg_.value("calibration", nlohmann::json::object());
-    face::CalibMode mode = face::CalibMode::Auto;
-    if (!face::parse_mode(cal.value("mode", "auto"), &mode)) {
+    face::CalibMode mode = face::CalibMode::Raw;
+    if (!face::parse_mode(cal.value("mode", "raw"), &mode)) {
         LOG.error("pipeline %s: calibration mode must be auto, raw or manual", name_.c_str());
         return false;
     }
@@ -82,7 +82,7 @@ bool BabbleMonoFace::init() {
              roi_.w ? (std::to_string(roi_.x) + "," + std::to_string(roi_.y) + " " + std::to_string(roi_.w) + "x" +
                        std::to_string(roi_.h)).c_str()
                     : "full",
-             rot, flip.c_str(), gain_, cal.value("mode", "auto").c_str());
+             rot, flip.c_str(), gain_, cal.value("mode", "raw").c_str());
     return true;
 }
 
@@ -172,6 +172,7 @@ void BabbleMonoFace::process(const StereoFrame &sf) {
     const uint64_t t2 = mono_ns();
 
     values_.assign(out_.begin(), out_.end());
+    calibration_->apply(values_);
     if (filter_) {
         const double dt = last_capture_ns_ && sf.capture_ns > last_capture_ns_
                               ? double(sf.capture_ns - last_capture_ns_) / 1e9
@@ -179,7 +180,6 @@ void BabbleMonoFace::process(const StereoFrame &sf) {
         filter_->apply(values_, dt);
     }
     last_capture_ns_ = sf.capture_ns;
-    calibration_->apply(values_);
 
     std::vector<std::pair<SignalId, Signal>> updates;
     updates.reserve(ids_.size());
