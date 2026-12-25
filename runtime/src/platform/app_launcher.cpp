@@ -11,11 +11,13 @@
 
 #include <fcntl.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 namespace {
 const babble::log::Logger LOG("launcher");
+constexpr off_t kMaxLogBytes = 1 << 20;
 }
 
 extern char **environ;
@@ -53,10 +55,14 @@ bool AppLauncher::running() {
 bool AppLauncher::start() {
     if (running() || !available())
         return running();
+    // The app appends to its log, so begin the log again here when it is too large.
+    struct stat log_stat{};
+    const bool trim = stat(log_.c_str(), &log_stat) == 0 && log_stat.st_size > kMaxLogBytes;
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_addopen(&fa, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, log_.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+    posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, log_.c_str(),
+                                     O_WRONLY | O_CREAT | O_APPEND | (trim ? O_TRUNC : 0), 0644);
     posix_spawn_file_actions_adddup2(&fa, STDOUT_FILENO, STDERR_FILENO);
     posix_spawn_file_actions_addclose(&fa, 3);   // Close fd 3 because only the runtime can use the shim link.
 
