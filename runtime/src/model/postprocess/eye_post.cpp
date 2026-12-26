@@ -210,7 +210,8 @@ PupilTracker::Result PupilTracker::update(double openness, std::optional<double>
                 base_buf_.pop_front();
             target_ = px;
             base_age_++;
-            if (base_buf_.size() >= base_min_ && (base_age_ >= 10 || !base_)) {
+            // The window is 60 s, so a full window is computed about one time in a second.
+            if (base_buf_.size() >= base_min_ && (base_age_ >= std::max<size_t>(10, base_window_ / 60) || !base_)) {
                 base_ = median(std::vector<double>(base_buf_.begin(), base_buf_.end()));
                 base_age_ = 0;
             }

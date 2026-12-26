@@ -140,6 +140,20 @@ TEST_CASE("the pupil baseline follows a new light level at each window size") {
     }
 }
 
+TEST_CASE("the pupil baseline of a full window is computed one time in a second") {
+    eye::PupilTracker t(0.4, 0.1, 9, std::nullopt, 0.06, 5400, 90);
+    double d = 3.0;
+    for (int i = 0; i < 5500; i++)
+        t.update(1.0, d += 1e-4);
+    int changes = 0;
+    for (int i = 0; i < 900; i++) {   // The input is 10 s at 90 Hz.
+        const auto before = t.base();
+        t.update(1.0, d += 1e-4);
+        changes += t.base() != before;
+    }
+    CHECK(changes == 10);
+}
+
 TEST_CASE("one_euro_params: settings, true for the defaults, false for none") {
     const OneEuroParams d{1.0, 2.0, 3.0};
     CHECK(one_euro_params(json{{"beta", 7.5}}, d) == OneEuroParams{1.0, 7.5, 3.0});
