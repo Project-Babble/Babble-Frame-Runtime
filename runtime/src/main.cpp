@@ -1609,12 +1609,14 @@ int main(int argc, char **argv) {
     }
 
     LOG.info("shutting down: %s", exit_reason);
-    // Exit after 5 s if the shutdown hangs, so that the shim can start a new runtime.
+    // Log the threads of a slow shutdown at 2 s because the driver shim kills the runtime at 3 s, and exit at 5 s.
     std::thread([] {
-        std::this_thread::sleep_for(std::chrono::seconds(5));
-        LOG.error("shutdown is stuck after 5 s; exiting now. Threads:");
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+        LOG.warn("shutdown is not done after 2 s. Threads:");
         for (const auto &line : diag::thread_report())
-            LOG.error("  %s", line.c_str());
+            LOG.warn("  %s", line.c_str());
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        LOG.error("shutdown is stuck after 5 s; exiting now");
         _exit(1);
     }).detach();
     dashboard->stop();
