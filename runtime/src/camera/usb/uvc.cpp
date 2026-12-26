@@ -292,12 +292,12 @@ std::optional<Probe> decode_probe(const uint8_t *data, size_t size) {
 }
 
 void limit_probe(Probe &p, const FrameSize &frame) {
-    constexpr uint32_t kMaxPayload = 4 * 1024 * 1024;   // The kernel allows 16 MiB for the four transfers in the queue.
+    constexpr size_t kMaxPayload = 4150000;   // One 1920x1080 YUY2 frame, because four transfers must stay below 16 MiB.
     // Some cameras set the high 16 bits by mistake, which the Linux uvcvideo driver also corrects.
     if ((p.max_payload_transfer_size & 0xffff0000) == 0xffff0000)
         p.max_payload_transfer_size &= 0xffff;
-    p.max_payload_transfer_size = std::min(p.max_payload_transfer_size, kMaxPayload);
     const size_t most = std::min(size_t(frame.width) * frame.height, kMaxPixels) * 4 + 64 * 1024;
+    p.max_payload_transfer_size = uint32_t(std::min<size_t>(p.max_payload_transfer_size, std::min(most, kMaxPayload)));
     p.max_video_frame_size = uint32_t(std::min<size_t>(p.max_video_frame_size, most));
 }
 

@@ -356,7 +356,14 @@ TEST_CASE("sizes that a camera reports are limited") {
     CHECK(p.max_payload_transfer_size == 3072);
     p.max_payload_transfer_size = 0x7fffffff;
     uvc::limit_probe(p, f);
-    CHECK(p.max_payload_transfer_size == 4 * 1024 * 1024);
+    CHECK(p.max_payload_transfer_size == 640 * 480 * 4 + 64 * 1024);
+    uvc::FrameSize large;
+    large.width = 1920;
+    large.height = 1080;
+    p.max_payload_transfer_size = 0x7fffffff;
+    uvc::limit_probe(p, large);
+    CHECK(p.max_payload_transfer_size >= 1920 * 1080 * 2 + 12);
+    CHECK(4 * p.max_payload_transfer_size + 65536 < 16 * 1024 * 1024);   // The kernel limit for all transfers.
 }
 
 TEST_CASE("UVC frames are rebuilt from payloads: EOF, FID toggles, errors, size limits") {
