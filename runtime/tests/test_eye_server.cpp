@@ -188,7 +188,10 @@ TEST_CASE("the recorder consumer gets every published sample through the listene
     CHECK(c.layout_version() == 4);
     CHECK(s->layout == 4);
     CHECK(heard.load() >= 1);
-    CHECK(last_seq.load() == c.latest(1000000000ull)->seq);
+    auto same = [&] { return last_seq.load() == c.latest(1000000000ull)->seq; };
+    for (int i = 0; i < 100 && !same(); i++)   // The listener gets a sample just after latest() has it.
+        sleep_ns(5000000);
+    CHECK(same());
     c.set_listener(nullptr);
     c.stop();
 }
