@@ -1,0 +1,100 @@
+// These tests run ScanEyeSource in real time against a simulated dsp_service.
+#include <doctest/doctest.h>
+
+#include "camera/eye/scan/scan_eye_source.h"
+#include "eye_service_sim.h"
+
+#include <functional>
+#include <vector>
+
+using namespace babble;
+using json = nlohmann::json;
+
+namespace {
+
+std::string service_name() {
+    static int n = 0;
+    return "babble-eye-sim-" + std::to_string(getpid()) + "-" + std::to_string(n++);
+}
+
+// The source with a main loop that is faster than the one of the runtime, so that the tests are short.
+struct Reader {
+    explicit Reader(const std::string &service, const json &extra = json::object()) {
+        cfg = {{"service", service}, {"poll_interval_us", 400}, {"ctrl_base_candidates", {"0x234000"}}};
+        cfg.update(extra);
+        src = std::make_unique<ScanEyeSource>(cfg, SourceDeps{"eye", threads, slot, stats});
+    }
+
+    // Collects pairs until `done` returns true, and returns false after `seconds`.
+    bool run(double seconds, const std::function<bool()> &done) {
+        const uint64_t end = mono_ns() + uint64_t(seconds * 1e9);
+        while (mono_ns() < end) {
+            src->tick(mono_ns());
+            if (auto f = slot.wait_take(std::chrono::milliseconds(2))) {
+                const int l = EyeServiceSim::tag(*f->left), r = EyeServiceSim::tag(*f->right);
+                torn += (l < 0) + (r < 0);
+                crossed += l >= 0 && r >= 0 && l != r;
+                last_ns = mono_ns();
+                pairs.push_back(std::move(*f));
+                if (pairs.size() > 4)
+                    pairs.erase(pairs.begin());   // The frames must go back to the pool.
+                count++;
+            }
+            if (done())
+                return true;
+        }
+        return false;
+    }
+    bool run_pairs(size_t n, double seconds) {
+        const size_t want = count + n;
+        return run(seconds, [&] { return count >= want; });
+    }
+    json stat() { return json::parse(stats.render()); }
+
+    json cfg, threads = json::object();
+    LatestSlot<StereoFrame> slot;
+    StatsRegistry stats;
+    std::vector<StereoFrame> pairs;
+    size_t count = 0, torn = 0, crossed = 0;
+    uint64_t last_ns = 0;
+    std::unique_ptr<ScanEyeSource> src;
+};
+
+}
+
+TEST_CASE("eye source: gives complete pairs from the known place and stops") {
+    const std::string name = service_name();
+    EyeServiceSim sim(name);
+    REQUIRE(sim.start());
+    Reader r(name);
+    REQUIRE(r.run_pairs(60, 5));
+    CHECK(r.torn == 0);
+    CHECK(r.crossed == 0);
+    const StereoFrame &f = r.pairs.back();
+    CHECK(f.left->width == 400);
+    CHECK(f.left->height == 400);
+    CHECK(f.left->origin == FrameOrigin::EyeL);
+    CHECK(f.right->origin == FrameOrigin::EyeR);
+    CHECK(f.left->arrival_ns >= f.left->capture_ns + 2000000);
+    CHECK(f.left->arrival_ns < f.left->capture_ns + 100000000);
+    CHECK(r.src->streaming());
+
+    r.src->set_tracking(false);
+    r.run(0.05, [] { return false; });
+    CHECK(r.src->activity() == SourceActivity::Off);
+    r.src->set_tracking(true);
+    CHECK(r.run_pairs(10, 5));
+}
+
+TEST_CASE("eye source: a crop takes its part of the picture") {
+    const std::string name = service_name();
+    EyeServiceSim sim(name);
+    REQUIRE(sim.start());
+    Reader r(name, {{"crop", {{"left", {10, 0, 300, 200}}, {"right", {0, 0, 400, 400}}}}});
+    REQUIRE(r.run_pairs(5, 5));
+    CHECK(r.pairs.back().left->width == 200);
+    CHECK(r.pairs.back().left->height == 300);
+    CHECK(r.pairs.back().right->size == 400 * 400);
+    CHECK(r.torn == 0);
+    CHECK(r.crossed == 0);
+}

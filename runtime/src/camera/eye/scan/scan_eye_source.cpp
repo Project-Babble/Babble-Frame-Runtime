@@ -130,7 +130,7 @@ const char *ScanEyeSource::state_name() const {
 
 bool ScanEyeSource::start() {
     // Read-only: both mappings are PROT_READ, and nothing is written to the control block.
-    if (!client_.connect(cfg_.value("dsp_request", 0u))) {
+    if (!client_.connect(cfg_.value("dsp_request", 0u), cfg_.value("service", std::string(DspClient::kServiceName)))) {
         last_error_ = "cannot connect to dsp_service";
         return false;
     }

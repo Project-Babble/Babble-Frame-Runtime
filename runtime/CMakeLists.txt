@@ -190,6 +190,7 @@ if(BABBLE_TESTS)
         tests/test_steam_link.cpp
         tests/test_camera_stream.cpp
         tests/test_eye_scan.cpp
+        tests/test_eye_source.cpp
         tests/test_record_sink.cpp
         tests/test_process.cpp
         tests/test_capture_protocol.cpp
