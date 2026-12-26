@@ -141,13 +141,19 @@ public:
         return memcmp(header.data(), &headers_[k * kHeaderBytes], kHeaderBytes) == 0;
     }
 
-    // True when the pixels of a confirmed slot changed later under the same header, so its copy was not complete.
-    bool changed_later(const DmaArena &arena, size_t k) {
+    // What a second look at a confirmed slot shows.
+    enum class Later {
+        Same,
+        Changed,    // The pixels changed under the same header, so the copy was not complete.
+        Replaced,   // The slot has a newer frame, so the copy cannot be checked.
+    };
+
+    Later look_again(const DmaArena &arena, size_t k) {
         if (!slots_[k].copied)
-            return false;
+            return Later::Replaced;
         const bool same = slots_[k].sampled ? same_sample(arena, k)
                                             : arena.fingerprint(off_[k] + kHeaderBytes, kFrameBytes) == slots_[k].fp;
-        return !same && same_header(arena, k);   // With another header it is a new frame.
+        return same ? Later::Same : same_header(arena, k) ? Later::Changed : Later::Replaced;
     }
 
     void done(size_t k) {

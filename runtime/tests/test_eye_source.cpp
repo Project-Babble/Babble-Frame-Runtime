@@ -222,6 +222,7 @@ TEST_CASE("eye source: a long stall of the reader gives no torn frames") {
     REQUIRE(r.run(20, [&] { return tap.stalls >= 24; }));
     CHECK(tap.torn.load() == 0);
     CHECK(r.stat()["eye.torn_frames"] == 0);
+    CHECK(r.stat()["eye.unchecked_frames"] > 0);
     r.src->shutdown();
 }
 

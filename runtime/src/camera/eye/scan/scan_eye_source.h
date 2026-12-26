@@ -111,6 +111,7 @@ private:
 
     RateStat frames_, processed_, side_l_, side_r_;
     Counter restarts_, pool_exhausted_, half_pairs_, torn_copies_, torn_frames_, missed_frames_, stale_frames_, bad_stamps_;
+    Counter unchecked_frames_;   // The slot had a newer frame before the reader could look at it again.
     Counter searches_, camera_rate_, rate_word_;
     LatencyStat copy_time_, stamp_age_, pair_skew_;
 };

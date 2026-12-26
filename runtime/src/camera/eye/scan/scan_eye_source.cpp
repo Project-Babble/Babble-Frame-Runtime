@@ -75,6 +75,7 @@ ScanEyeSource::ScanEyeSource(const nlohmann::json &cfg, SourceDeps deps)
     stats_.add(name_ + ".half_pairs", &half_pairs_);
     stats_.add(name_ + ".torn_copies", &torn_copies_);
     stats_.add(name_ + ".torn_frames", &torn_frames_);
+    stats_.add(name_ + ".unchecked_frames", &unchecked_frames_);
     stats_.add(name_ + ".missed_frames", &missed_frames_);
     stats_.add(name_ + ".stale_frames", &stale_frames_);
     stats_.add(name_ + ".bad_stamps", &bad_stamps_);
@@ -444,9 +445,12 @@ void ScanEyeSource::stream(const Ring &ring) {
         if (last_slot[g] < 0)
             return;
         const size_t last = size_t(std::exchange(last_slot[g], -1));
-        if (watcher.changed_later(arena_, last)) {
-            if (use_index && !slot_is_safe(last))   // After a stall the writer can be in this slot again.
-                return;
+        const SlotWatcher::Later later = watcher.look_again(arena_, last);
+        // After a stall the writer can be in this slot again before it writes the header.
+        if (later == SlotWatcher::Later::Replaced ||
+            (later == SlotWatcher::Later::Changed && use_index && !slot_is_safe(last))) {
+            unchecked_frames_.add();
+        } else if (later == SlotWatcher::Later::Changed) {
             torn_frames_.add();
             if (use_index)
                 LOG.warn("eye: the index word moved before a frame was complete, so it is not used");
