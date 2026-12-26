@@ -395,7 +395,7 @@ int main(int argc, char **argv) {
     }
 
     // Each configured source has one output slot, and pipelines find their slot by name.
-    const json scfg = cfg.value("sources", json::object());
+    const json scfg = modules(cfg, "sources");
     std::map<std::string, std::unique_ptr<LatestSlot<StereoFrame>>> slots;
     for (auto it = scfg.begin(); it != scfg.end(); ++it)
         slots[it.key()] = std::make_unique<LatestSlot<StereoFrame>>();
@@ -419,7 +419,7 @@ int main(int argc, char **argv) {
     auto sink_deps = [&](const std::string &name) {
         return SinkDeps{name, threads, state, stats, BABBLE_VERSION_DISPLAY, BABBLE_PROFILE_NAME};
     };
-    const json kcfg = cfg.value("sinks", json::object());
+    const json kcfg = modules(cfg, "sinks");
     for (auto it = kcfg.begin(); it != kcfg.end(); ++it) {
         if (!it.value().value("enabled", true)) {
             LOG.info("sink %s: disabled", it.key().c_str());
@@ -446,7 +446,7 @@ int main(int argc, char **argv) {
         return it == slots.end() ? nullptr : it->second.get();
     };
     std::vector<std::unique_ptr<IPipeline>> pipelines;
-    const json pcfg = cfg.value("pipelines", json::object());
+    const json pcfg = modules(cfg, "pipelines");
     for (auto it = pcfg.begin(); it != pcfg.end(); ++it) {
         if (!it.value().value("enabled", true)) {
             LOG.info("pipeline %s: disabled", it.key().c_str());

@@ -67,6 +67,9 @@ std::vector<std::string> changed_settings(const json &from, const json &to, cons
 // Returns a config section, or an empty object if the section is missing, and never inserts like operator[].
 const json &section(const json &cfg, const char *key);
 
+// Returns the modules in a config section such as "sinks", and logs and leaves out each entry that is not a module.
+json modules(const json &cfg, const char *key);
+
 // Parses JSON that can contain comments, and returns nullopt on an error.
 std::optional<json> parse_json(const std::string &text, std::string *error);
 

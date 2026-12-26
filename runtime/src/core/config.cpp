@@ -144,6 +144,21 @@ Layer merge_layer(const std::filesystem::path &file, json &config, std::string *
 
 }
 
+json modules(const json &cfg, const char *key) {
+    json out = json::object();
+    for (const auto &[name, m] : section(cfg, key).items()) {
+        const bool ok = m.is_object() && (!m.contains("enabled") || m["enabled"].is_boolean()) &&
+                        (!m.contains("type") || m["type"].is_string()) &&
+                        (!m.contains("output") || m["output"].is_string());
+        if (ok)
+            out[name] = m;
+        else
+            LOG.error("config: ignoring /%s/%s: a module is an object with a boolean \"enabled\" and a text \"type\"", key,
+                      name.c_str());
+    }
+    return out;
+}
+
 std::string migrate_output_choice(json &config, const std::vector<const json *> &layers) {
     std::string old;
     for (const json *layer : layers)

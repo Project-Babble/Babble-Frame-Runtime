@@ -331,6 +331,16 @@ TEST_CASE("changed_settings lists each value that a reload must apply or report"
     CHECK(changed_settings(to, to).empty());
 }
 
+TEST_CASE("modules() leaves out entries that would stop the runtime at start") {
+    const json cfg = {{"sources", {{"good", {{"type", "x"}, {"enabled", false}}}, {"saved", {{"rate", 1}}}, {"number", 5},
+                                   {"text", {{"enabled", "no"}}}, {"odd", {{"type", 7}}}}}};
+    const json m = modules(cfg, "sources");
+    CHECK(m.size() == 2);
+    CHECK(m.contains("good"));
+    CHECK(m.contains("saved"));   // An entry without a type belongs to another build, and main() logs it.
+    CHECK(modules(cfg, "sinks").empty());
+}
+
 TEST_CASE("section() reads a config section without inserting it") {
     const json cfg = {{"arbiter", {{"root", "/etc"}}}, {"broken", 5}};
     CHECK(section(cfg, "arbiter").value("root", "") == "/etc");
