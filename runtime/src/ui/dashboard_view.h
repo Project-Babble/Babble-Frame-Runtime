@@ -339,6 +339,8 @@ private:
                        int max_lines, Color color);
     // Returns the text with an ellipsis so that it fits in max_w.
     std::string fit(const Font &f, const std::string &text, float px, float max_w) const;
+    // Returns two lines that fit in max_w, and the second line is empty if the text needs only one.
+    std::pair<std::string, std::string> wrap(const Font &f, const std::string &text, float px, float max_w) const;
 
     Page page_ = Page::Home;
     size_t list_part_ = 0;      // The part of a long list that shows.

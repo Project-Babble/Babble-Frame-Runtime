@@ -188,8 +188,8 @@ public:
     // The caller gives the time of the last pair on any processor, or 0 if there was none.
     Info info(uint64_t now, uint64_t last_pair_ns) const;
     // Returns one line for the settings page, and any thread can call it.
-    // The H2 service gives h2_state, which tells why there is no guest, or is empty.
-    std::string state_line(uint64_t now, uint64_t last_pair_ns, const std::string &h2_state = {}) const;
+    // The caller sets h2_down if the H2 service gives a reason for no guest, which the H2 row shows.
+    std::string state_line(uint64_t now, uint64_t last_pair_ns, bool h2_down = false) const;
     void add_stats(StatsRegistry &stats, const std::string &prefix);
     const DspPolicy &policy() const { return policy_; }
     const Counts &counts() const { return counts_; }

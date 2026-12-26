@@ -957,7 +957,7 @@ int main(int argc, char **argv) {
             const auto *eye = dynamic_cast<const BabbleEye *>(p.get());
             if (!eye)
                 continue;
-            if (std::string line = eye->dsp_line(h2.status().line); !line.empty())
+            if (std::string line = eye->dsp_line(!h2.status().line.empty()); !line.empty())
                 dsp_line["/pipelines/" + eye->name() + "/dsp/enabled"] = std::move(line);
             const auto info = eye->dsp_info();
             if (!page || !info)

@@ -297,6 +297,18 @@ float DashboardView::draw_wrapped(Canvas &c, float x, float y, const std::string
     return y;
 }
 
+std::pair<std::string, std::string> DashboardView::wrap(const Font &f, const std::string &text, float px,
+                                                        float max_w) const {
+    size_t cut = 0;
+    if (f.measure(text, px) > max_w)
+        for (size_t at = text.find(' '); at != std::string::npos && f.measure(text.substr(0, at), px) <= max_w;
+             at = text.find(' ', at + 1))
+            cut = at;
+    if (!cut)
+        return {fit(f, text, px, max_w), ""};
+    return {text.substr(0, cut), fit(f, text.substr(cut + 1), px, max_w)};
+}
+
 void DashboardView::render(Canvas &c, const Status &status, const std::vector<Choice> &choices,
                            std::optional<Point> pointer) {
     pointer_ = pointer;
@@ -668,7 +680,7 @@ void DashboardView::render_settings(Canvas &c, const std::vector<Choice> &choice
                     Hit::OpenMouth);
     y += l.row_h;
     if (s.dsp.h2.installed) {   // The DSP row shows where the eye model runs, or else the state of H2.
-        std::string line = h2_line(s.dsp.h2);
+        std::string line = std::string("H2: ") + h2_word(s.dsp.h2.state);
         for (const Choice &ch : choices)
             if (const auto live = s.choice_hints.find(ch.id); ch.page == ChoicePage::Dsp && live != s.choice_hints.end())
                 line = "Eye model: " + live->second;
@@ -964,8 +976,11 @@ void DashboardView::render_dsp(Canvas &c, const std::vector<Choice> &choices, co
         const float left = W - kMargin - 24 - regular_.measure(tag, 24);
         c.fill_circle(left - 22, mid, 8, color);
         regular_.draw(c, left, mid + regular_.cap_height(24) / 2, tag, 24, kMuted);
-        medium_.draw(c, tx, y + 48 - d, "H2 Hypervisor", 26, kText);
-        regular_.draw(c, tx, y + 83 - d, fit(regular_, h2_line(h2), 21, left - 30 - tx - 24), 21, kMuted);
+        const auto [first, second] = wrap(regular_, h2_line(h2), 21, left - 30 - tx - 24);
+        const float up = second.empty() ? 0 : 6;   // The text moves up to make room for a second line.
+        medium_.draw(c, tx, y + 48 - d - up, "H2 Hypervisor", 26, kText);
+        regular_.draw(c, tx, y + 83 - d - 2.5f * up, first, 21, kMuted);
+        regular_.draw(c, tx, y + 93 - d, second, 21, kMuted);
         y += kRow;
     }
 

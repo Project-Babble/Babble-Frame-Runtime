@@ -108,7 +108,7 @@ H2Status read_h2_status(const fs::path &root, bool page) {
     if (!out.installed)
         return out;
     const fs::path run = root / "run/babble-h2";
-    out.line = read_line(run / "state");
+    out.line = read_line(run / "state").substr(0, 400);   // A damaged file must not slow the dashboard down.
     // systemd keeps this folder for as long as the H2 supervisor runs.
     const std::string unit = read_line(run / "unit");
     const bool alive = !unit.empty() && !has(unit, "/") &&

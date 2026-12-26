@@ -291,28 +291,32 @@ int main(int argc, char **argv) {
         today.dsp.h2.hmx_mhz = today.dsp.h2.memory_mhz = today.dsp.h2.errors = std::nullopt;
         today.dsp.h2.image = today.dsp.h2.guest = "";
         Status starting_h2 = tracking;
-        starting_h2.choice_hints[row] = "On the CPU. H2 is starting.";
+        starting_h2.choice_hints[row] = "On the CPU. H2 gives no eye guest.";
         starting_h2.dsp.h2 = {true, S::Starting, "H2 is starting.", 0.09, 49, {}, {}, {}, "", ""};
         starting_h2.dsp.on_dsp = false;
         Status error = starting_h2;
         error.dsp.h2.state = S::Error;
         error.dsp.h2.line = "H2 stopped after an error. Restart the headset to use it again.";
-        error.choice_hints[row] = "On the CPU. " + error.dsp.h2.line;
         error.dsp.pair_ms = 1.3;
         error.dsp.gaze_hz = 90;
         error.dsp.model = "0731e72e";
         Status waiting = starting_h2;
         waiting.dsp.h2.state = S::Waiting;
         waiting.dsp.h2.line = "H2 did not start. It tries again after SteamVR restarts.";
-        waiting.choice_hints[row] = "On the CPU. " + waiting.dsp.h2.line;
         Status cameras_off = today;
         cameras_off.choice_hints[row] = "The eye cameras are not running.";
         cameras_off.dsp = {today.dsp.h2, true};
         cameras_off.dsp.gaze_hz = 0;
         cameras_off.dsp.model = "0731e72e";
+        Status long_text = error;
+        long_text.dsp.h2.line = "H2 failed with the new dsp_service of SteamVR and stays off. "
+                                "If eye tracking stopped, restart the headset.";
+        Status eyes_off = waiting;   // The eye tracking is off, so there is no live line.
+        eyes_off.choice_hints.erase(row);
+        eyes_off.dsp = {waiting.dsp.h2};
         const std::pair<const char *, const Status *> states[] = {
             {"good", &good}, {"today", &today}, {"wrong_model", &wrong}, {"starting", &starting_h2}, {"waiting", &waiting},
-            {"error", &error},
+            {"error", &error}, {"long_text", &long_text}, {"eyes_off", &eyes_off},
             {"cameras_off", &cameras_off}, {"not_installed", &tracking}};
         for (const auto &[name, st] : states) {
             view.set_page(DashboardView::Page::Dsp);

@@ -26,7 +26,7 @@ public:
     // Returns the state for the DSP page, or nullopt while the eye tracking is off.
     std::optional<DspRunner::Info> dsp_info() const;
     // Returns the live line below the switch of the DSP, or an empty string if the DSP or the eye tracking is off.
-    std::string dsp_line(const std::string &h2_state) const;
+    std::string dsp_line(bool h2_down) const;
 
 private:
     void process(const StereoFrame &frames) override;

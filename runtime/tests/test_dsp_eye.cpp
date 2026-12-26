@@ -526,10 +526,10 @@ TEST_CASE("dsp runner: the state line tells where the eyes run") {
     s.guest->broker = false;
     s.run(72, 500 * kMs);
     CHECK(line() == "On the CPU now: no guest. Looks for the DSP every second.");
-    CHECK(s.runner.state_line(s.now, s.now, "H2 is starting.") == "On the CPU. H2 is starting.");
+    CHECK(s.runner.state_line(s.now, s.now, true) == "On the CPU. H2 gives no eye guest.");
     s.guest->broker = true;
     s.run(72, 3000 * kMs);
-    CHECK(s.runner.state_line(s.now, s.now, "H2 is starting.") == "On the DSP now.");
+    CHECK(s.runner.state_line(s.now, s.now, true) == "On the DSP now.");
     s.run(72, 200000 * kMs);
     CHECK(line() == "On the DSP for 3 min, with 100% of the pairs in the last minute.");
     s.guest->finish = [](uint64_t t) { return t + 40 * kMs; };
@@ -581,7 +581,7 @@ TEST_CASE("dsp runner: without new pairs for 2 s the state and the values are no
     CHECK(s.runner.state_line(last + 1900 * kMs, last).starts_with("On the DSP for 2 min"));
     const uint64_t later = last + 600000 * kMs;
     CHECK(s.runner.state_line(later, last) == "The eye cameras are not running.");
-    CHECK(s.runner.state_line(later, last, "H2 is starting.") == "The eye cameras are not running.");
+    CHECK(s.runner.state_line(later, last, true) == "The eye cameras are not running.");
     const DspRunner::Info i = s.runner.info(later, last);
     CHECK_FALSE(i.pairs);
     CHECK_FALSE(i.on_dsp);
@@ -600,7 +600,7 @@ TEST_CASE("dsp runner: a guest for another eye model is never used and the setti
     CHECK(s.runner.policy().mode() == Mode::Offline);
     const std::string line = "On the CPU. The DSP guest is for another eye model. Update the H2 guest.";
     CHECK(s.runner.state_line(s.now, s.now) == line);
-    CHECK(s.runner.state_line(s.now, s.now, "H2 is starting.") == line);
+    CHECK(s.runner.state_line(s.now, s.now, true) == line);
     // The right guest is used soon after it starts, and a change back to a wrong one stops the use at once.
     CHECK(s.guest->opens == 1);   // The broker logs each connect, so BFR asks only once in 10 s.
     s.guest->wrong = false;

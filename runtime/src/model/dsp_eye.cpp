@@ -456,7 +456,7 @@ DspRunner::Info DspRunner::info(uint64_t now, uint64_t last_pair_ns) const {
     return i;
 }
 
-std::string DspRunner::state_line(uint64_t now, uint64_t last_pair_ns, const std::string &h2_state) const {
+std::string DspRunner::state_line(uint64_t now, uint64_t last_pair_ns, bool h2_down) const {
     if (idle(now, last_pair_ns))
         return "The eye cameras are not running.";
     if (const char *note = note_)
@@ -469,8 +469,8 @@ std::string DspRunner::state_line(uint64_t now, uint64_t last_pair_ns, const std
     else
         snprintf(time, sizeof time, "now");
     const auto mode = DspPolicy::Mode(counts_.mode.get());
-    if (mode == DspPolicy::Mode::Offline && !h2_state.empty())
-        return "On the CPU. " + h2_state;
+    if (mode == DspPolicy::Mode::Offline && h2_down)
+        return "On the CPU. H2 gives no eye guest.";
     if (mode != DspPolicy::Mode::Active)
         snprintf(line, sizeof line, "On the CPU %s: %s. %s", time, state_why_.load(),
                  mode == DspPolicy::Mode::Probing ? "Still testing the DSP." : "Looks for the DSP every second.");

@@ -7,6 +7,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstring>
 #include <set>
 
 using namespace babble;
@@ -893,5 +894,41 @@ TEST_CASE("the H2 row of the DSP page shows the state with the colours of the ot
         s.dsp.h2.line = std::string(400, 'x');   // A long reason must not reach the state.
         view.render(c, s, {}, std::nullopt);
         CHECK(count(rgb) > 100);
+    }
+}
+
+TEST_CASE("the H2 row shows the end of a long text, and an unknown text stays in the row") {
+    DashboardView view;
+    REQUIRE(view.load_fonts(kFonts));
+    Canvas c(DashboardView::kWidth, DashboardView::kHeight);
+    Status s{true, Worn::Yes, on(Health::Working, 120), on(Health::Working, 90)};
+    s.dsp.h2.installed = true;
+    s.dsp.h2.state = H2Status::State::Starting;
+    view.set_page(DashboardView::Page::Dsp);
+    auto draw = [&](const std::string &line) {
+        s.dsp.h2.line = line;
+        view.render(c, s, {}, std::nullopt);
+        return std::vector<uint8_t>(c.data(), c.data() + size_t(c.width()) * c.height() * 4);
+    };
+    // The end of the text is visible if a change there changes the picture.
+    for (const std::string line :
+         {"H2 is off, because its start ledger was damaged. Restart babble-h2-boot.service to use H2",
+          "H2 failed with the new dsp_service of SteamVR and stays off. If eye tracking stopped, restart the headset"})
+        CHECK(draw(line + ".") != draw(line + "!"));
+    const auto plain = draw("H2 is starting.");
+    std::string words;
+    for (int i = 0; i < 100; i++)
+        words += "word ";
+    for (const std::string &line : {words, std::string(400, 'x'), "short " + std::string(400, 'x')}) {
+        const auto now = draw(line);
+        // The row is the first one on this page, and its text must stay left of the state and inside the block.
+        size_t outside = 0;
+        for (int y = 0; y < c.height(); y++)
+            for (int x = 0; x < c.width(); x++)
+                if (y < 166 || y >= 254 || x < 136 || x > 990) {
+                    const size_t at = (size_t(y) * c.width() + x) * 4;
+                    outside += std::memcmp(&now[at], &plain[at], 4) != 0;
+                }
+        CHECK(outside == 0);
     }
 }

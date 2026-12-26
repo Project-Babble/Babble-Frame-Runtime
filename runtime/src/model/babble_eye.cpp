@@ -212,8 +212,8 @@ bool BabbleEye::set_option(const std::string &key, const nlohmann::json &value) 
     return true;
 }
 
-std::string BabbleEye::dsp_line(const std::string &h2_state) const {
-    return dsp_ && dsp_on_ && tracking_on_ ? dsp_->state_line(mono_ns(), last_pair_ns_, h2_state) : "";
+std::string BabbleEye::dsp_line(bool h2_down) const {
+    return dsp_ && dsp_on_ && tracking_on_ ? dsp_->state_line(mono_ns(), last_pair_ns_, h2_down) : "";
 }
 
 std::optional<DspRunner::Info> BabbleEye::dsp_info() const {
