@@ -100,6 +100,13 @@ std::string choice_value(const Choice &ch) {
 
 bool eye_page(ChoicePage p) { return p == ChoicePage::Eye || p == ChoicePage::EyeSources || p == ChoicePage::EyeModifiers; }
 
+// The DSP switch must stay in reach while it is on, also on a headset without H2.
+bool shows_dsp(const std::vector<Choice> &choices, const Status &s) {
+    return s.dsp.h2.installed || std::any_of(choices.begin(), choices.end(), [](const Choice &ch) {
+               return ch.page == ChoicePage::Dsp && ch.boolean && ch.value != 0;
+           });
+}
+
 // Returns "Label value  ·  Label value" for the choices of one page.
 std::string page_summary(const std::vector<Choice> &choices, ChoicePage page) {
     std::string out;
@@ -658,7 +665,7 @@ void DashboardView::render_settings(Canvas &c, const std::vector<Choice> &choice
     if (s.mouth_source_selectable)
         mouth += std::string(mouth.empty() ? "" : "  ·  ") + (s.mouth_source == "usb" ? "USB camera" : "Headset");
 
-    size_t rows = (s.outputs.empty() ? 0 : 1) + (eye.empty() ? 0 : 1) + 1 + s.dsp.h2.installed;
+    size_t rows = (s.outputs.empty() ? 0 : 1) + (eye.empty() ? 0 : 1) + 1 + shows_dsp(choices, s);
     for (const Choice &ch : choices)
         rows += ch.page == ChoicePage::Settings;
     const RowLayout l = row_layout(c, rows, 130);
@@ -679,8 +686,8 @@ void DashboardView::render_settings(Canvas &c, const std::vector<Choice> &choice
     render_link_row(c, y, l.row_h, Icon::Mouth, "Mouth Tracking", mouth.empty() ? "USB camera" : mouth,
                     Hit::OpenMouth);
     y += l.row_h;
-    if (s.dsp.h2.installed) {   // The DSP row shows where the eye model runs, or else the state of H2.
-        std::string line = std::string("H2: ") + h2_word(s.dsp.h2.state);
+    if (shows_dsp(choices, s)) {   // The DSP row shows where the eye model runs, or else the state of H2.
+        std::string line = std::string("H2: ") + (s.dsp.h2.installed ? h2_word(s.dsp.h2.state) : "Not installed");
         for (const Choice &ch : choices)
             if (const auto live = s.choice_hints.find(ch.id); ch.page == ChoicePage::Dsp && live != s.choice_hints.end())
                 line = "Eye model: " + live->second;
@@ -959,6 +966,8 @@ void DashboardView::render_dsp(Canvas &c, const std::vector<Choice> &choices, co
     const DspStatus &dsp = s.dsp;
     const H2Status &h2 = dsp.h2;
     if (!h2.installed) {
+        if (shows_dsp(choices, s))
+            render_choice_rows(c, 240, 104, choices, ChoicePage::Dsp, s);
         regular_.draw(c, kMargin, 200, "H2 is not installed, so the eye model runs on the CPU.", 26, kMuted);
         return;
     }

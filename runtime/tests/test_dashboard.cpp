@@ -833,7 +833,7 @@ TEST_CASE("a choice sends whole numbers as integers, so integer-only settings ac
     CHECK(choice_setting(text) == "combined");
 }
 
-TEST_CASE("the DSP page opens from Settings only when H2 is installed, and it has the switch of the eye model") {
+TEST_CASE("the DSP page opens from Settings when H2 is installed or the switch is on, and it has the switch") {
     DashboardView view;
     REQUIRE(view.load_fonts(kFonts));
     Canvas c(DashboardView::kWidth, DashboardView::kHeight);
@@ -859,9 +859,11 @@ TEST_CASE("the DSP page opens from Settings only when H2 is installed, and it ha
                 return r.setting->first == index && r.setting->second == 0;
         return false;
     };
+    REQUIRE(open());
+    CHECK(turned_off());   // Without H2 the user can still turn the switch off.
+    choices.back().value = 0;
     CHECK_FALSE(open());
-    view.set_page(DashboardView::Page::Dsp);
-    CHECK_FALSE(turned_off());   // The page can still show when somebody removes H2.
+    choices.back().value = 1;
     s.dsp.h2.installed = true;
     REQUIRE(open());
     CHECK(turned_off());
