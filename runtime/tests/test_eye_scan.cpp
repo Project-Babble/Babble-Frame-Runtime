@@ -511,6 +511,27 @@ TEST_CASE("eye scan: the camera rate follows a change after two frames") {
     CHECK(r.rate() == doctest::Approx(90).epsilon(0.02));
 }
 
+TEST_CASE("eye scan: the frame period follows a faster camera at once") {
+    CamRate r;
+    uint64_t t = 1000000000ull;
+    CHECK(r.period_ns() == 0);
+    for (int i = 0; i < 30; i++)
+        r.push(t += 66666667ull);
+    CHECK(r.period_ns() == doctest::Approx(66666667.0).epsilon(0.001));
+    // The mean over 2 s still shows the old rate, but the last gap shows the new one.
+    r.push(t += 11111111ull);
+    CHECK(r.rate() < 20);
+    CHECK(r.period_ns() == 11111111ull);
+    // One missed frame does not make the period long.
+    for (int i = 0; i < 300; i++)
+        r.push(t += 11111111ull);
+    r.push(t += 22222222ull);
+    CHECK(r.period_ns() < 11300000ull);
+    // The period is not known after a gap of more than 1 s.
+    r.push(t += 3000000000ull);
+    CHECK(r.period_ns() == 0);
+}
+
 TEST_CASE("eye scan: pairs by timestamp") {
     StampPairer p;
     bool replaced = false;

@@ -41,6 +41,7 @@ struct StereoFrame {
     FramePtr left, right;
     uint64_t capture_ns = 0;   // The midpoint of the two capture times.
     int64_t skew_ns = 0;       // The value is left.capture_ns minus right.capture_ns.
+    uint64_t period_ns = 0;    // The expected time until the next pair reaches the pipeline, or 0 if it is not known.
 };
 
 }

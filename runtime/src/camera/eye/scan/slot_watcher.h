@@ -196,6 +196,12 @@ public:
     // The number of frames that the timestamps show and that did not come, since the last call.
     uint64_t take_missed() { return std::exchange(missed_, 0); }
 
+    // The time to the next frame, or 0 if it is not known, where the last gap shows a faster camera before the mean does.
+    uint64_t period_ns() const {
+        const double r = rate();
+        return r > 0 ? std::min(uint64_t(1e9 / r), last_gap_) : 0;
+    }
+
     void clear() {
         recent_.clear();
         last_gap_ = maybe_missed_ = 0;

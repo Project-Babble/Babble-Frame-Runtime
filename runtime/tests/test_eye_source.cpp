@@ -272,6 +272,32 @@ TEST_CASE("eye source: the rate divisor skips pairs, and a tap still gets all of
     r.src->shutdown();
 }
 
+TEST_CASE("eye source: each pair has the time to the next forwarded pair, also at a new camera rate") {
+    for (const uint32_t divisor : {1u, 2u}) {
+        CAPTURE(divisor);
+        const std::string name = service_name();
+        EyeServiceSim sim(name);
+        sim.fps = 15;
+        REQUIRE(sim.start());
+        Reader r(name, {{"rate_divisor", divisor}});
+        REQUIRE(r.run_pairs(10 / divisor, 5));
+        CHECK(double(r.pairs.back().period_ns) == doctest::Approx(divisor * 1e9 / 15).epsilon(0.1));
+        sim.fps = 90;
+        // The first pair after the first short gap shows the new rate.
+        uint64_t before = r.pairs.back().capture_ns;
+        bool changed = false;
+        for (int i = 0; i < 10 && !changed; i++) {
+            REQUIRE(r.run_pairs(1, 1));
+            const StereoFrame &f = r.pairs.back();
+            changed = f.capture_ns - before < divisor * 40000000ull;
+            before = f.capture_ns;
+            if (changed)
+                CHECK(double(f.period_ns) == doctest::Approx(divisor * 1e9 / 90).epsilon(0.1));
+        }
+        CHECK(changed);
+    }
+}
+
 TEST_CASE("eye source: the frames come back soon after the cameras stopped") {
     const std::string name = service_name();
     EyeServiceSim sim(name);

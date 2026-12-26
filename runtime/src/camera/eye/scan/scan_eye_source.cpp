@@ -573,6 +573,7 @@ void ScanEyeSource::stream(const Ring &ring) {
             copy_time_.add(copy_ns[0] + copy_ns[1]);
             sf.skew_ns = int64_t(cap_l) - int64_t(cap_r);
             sf.capture_ns = cap_r + uint64_t(sf.skew_ns / 2);
+            sf.period_ns = std::min(rate[0].period_ns(), rate[1].period_ns()) * divisor_.load(std::memory_order_relaxed);
             pair_skew_.add(uint64_t(std::llabs(sf.skew_ns)));
             const uint64_t newest = std::max(cap_l, cap_r);
             if (now > newest)
