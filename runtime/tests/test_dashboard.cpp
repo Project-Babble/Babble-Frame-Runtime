@@ -120,6 +120,47 @@ TEST_CASE("text is drawn and long details are shortened to fit") {
     CHECK(stray == 0);
 }
 
+TEST_CASE("the full error text shows on the front page and on Diagnostics") {
+    DashboardView view;
+    REQUIRE(view.load_fonts(kFonts));
+    Canvas c(DashboardView::kWidth, DashboardView::kHeight);
+    Status s{true, Worn::Yes, on(Health::Working, 120), on(Health::Fault)};
+    auto red = [&](int x0, int y0, int x1, int y1) {
+        int n = 0;
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++) {
+                const uint8_t *p = c.data() + (size_t(y) * DashboardView::kWidth + x) * 4;
+                n += p[0] > 180 && p[1] < 110 && p[2] < 110;
+            }
+        return n;
+    };
+    CHECK(problems(s).empty());
+    view.render(c, s, rates(), std::nullopt);
+    CHECK(red(56, 603, 1144, 634) == 0);
+
+    s.eye.detail = "eye frame ring not found (no ring in 3 buffers)";
+    s.update.state = UpdateNotice::State::Failed;
+    s.update.detail = "install.sh failed";
+    s.notices = {"Settings are not saved: " + std::string(300, 'x')};
+    CHECK(problems(s) == std::vector<std::string>{s.notices[0], "Eye Tracking: " + s.eye.detail, "Update: install.sh failed"});
+    view.render(c, s, rates(), std::nullopt);
+    CHECK(red(56, 603, 1144, 634) > 0);
+    CHECK(red(1146, 603, 1200, 634) == 0);   // A long text stays inside the margins.
+
+    view.click({600, 618});
+    REQUIRE(view.page() == DashboardView::Page::Diagnostics);
+    view.render(c, s, rates(), std::nullopt);
+    CHECK(red(400, 30, 1144, 56) > 0);    // The first text needs two lines, and the others need one.
+    CHECK(red(400, 57, 1144, 80) > 0);
+    CHECK(red(400, 82, 1144, 105) > 0);
+    CHECK(red(400, 107, 1144, 130) > 0);
+    CHECK(red(400, 132, 1144, 160) == 0);
+    CHECK(red(1146, 30, 1200, 160) == 0);
+
+    s.eye.tracking = false;   // A feed that is off is not a problem.
+    CHECK(problems(s).size() == 2);
+}
+
 TEST_CASE("each feed card has an on/off switch; unconfigured feeds have none") {
     DashboardView view;
     REQUIRE(view.load_fonts(kFonts));

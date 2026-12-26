@@ -180,7 +180,11 @@ struct Status {
     // The data for the Outputs page, where pc_address "" means automatic.
     std::vector<OutputModule> outputs{};
     std::string pc_address{}, output_error{};
+    std::vector<std::string> notices{};   // Other problems that the runtime tells the user, such as a failed save.
 };
+
+// Returns the full text of each problem that the status has.
+std::vector<std::string> problems(const Status &s);
 
 // A user setting that shows as a row of choices or as a switch, where id is its JSON pointer in the config.
 // The page that a setting shows on.
@@ -312,6 +316,9 @@ private:
     void render_icon(Canvas &c, Icon icon, float x, float y, Color color);
     float render_block(Canvas &c, float y, Icon icon, float row_h = 124);   // Returns the left edge of the text.
     bool hovered(const Rect &r) const;
+    // Draws the text in lines of up to max_w from the baseline y, cuts it after max_lines, and returns the next baseline.
+    float draw_wrapped(Canvas &c, float x, float y, const std::string &text, float px, float max_w, float line_h,
+                       int max_lines, Color color);
     // Returns the text with an ellipsis so that it fits in max_w.
     std::string fit(const Font &f, const std::string &text, float px, float max_w) const;
 

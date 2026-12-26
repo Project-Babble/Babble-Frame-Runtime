@@ -761,6 +761,7 @@ int main(int argc, char **argv) {
         return o == Origin::Dashboard ? "the Babble tab" : o == Origin::SteamVr ? "SteamVR Settings" : "config reload";
     };
     const std::set<std::string> unsaved = unsaved_settings(cfg);
+    std::string save_error;     // The reason why the last setting was not saved, or "".
     std::string output_error;   // The last rejected entry on the Outputs page, which the page shows.
     auto apply_setting_unchecked = [&](const std::string &id, const json &value, Origin origin) {
         const json::json_pointer ptr(id);
@@ -858,7 +859,9 @@ int main(int argc, char **argv) {
             LOG.info("settings: %s = %s from %s (this run only)", id.c_str(), value.dump().c_str(), origin_name(origin));
         } else if (origin != Origin::Reload) {
             std::string err;
-            if (save_setting(settings_file, ptr, value, &err))
+            const bool saved = save_setting(settings_file, ptr, value, &err);
+            save_error = saved ? "" : err;
+            if (saved)
                 LOG.info("settings: %s = %s from %s (saved to %s)", id.c_str(), value.dump().c_str(),
                          origin == Origin::Dashboard ? "the Babble tab" : "SteamVR Settings", settings_file.c_str());
             else
@@ -1432,6 +1435,8 @@ int main(int argc, char **argv) {
             // The Outputs page has a row for each output module, and the front page shows the first one that is on.
             st.pc_address = cfg.value("pc_address", "");
             st.output_error = output_error;
+            if (!save_error.empty())
+                st.notices.push_back("Settings are not saved: " + save_error);
             int outputs_on = 0;
             std::vector<const SinkEntry *> modules;
             for (const auto &k : sinks)

@@ -157,6 +157,19 @@ const UsbCamera::Size *find_size(const UsbCamera &cam, const UsbCamera::Settings
 
 }
 
+std::vector<std::string> problems(const Status &s) {
+    std::vector<std::string> out = s.notices;
+    for (const auto &[name, f] : {std::pair<const char *, const FeedStatus &>{"Mouth Tracking", s.mouth},
+                                  {"Eye Tracking", s.eye}})
+        if (f.available && f.tracking && f.health == Health::Fault && !f.detail.empty())
+            out.push_back(std::string(name) + ": " + f.detail);
+    if (s.update.state == UpdateNotice::State::Failed && !s.update.detail.empty())
+        out.push_back("Update: " + s.update.detail);
+    if (s.capture.state == CaptureRow::State::Failed && !s.capture.detail.empty())
+        out.push_back("Dataset Capture: " + s.capture.detail);
+    return out;
+}
+
 std::string camera_setting_id(const std::string &camera_id) {
     std::string token;
     for (char ch : camera_id)
@@ -213,6 +226,27 @@ std::string DashboardView::fit(const Font &f, const std::string &text, float px,
             return s + "…";
     }
     return "…";
+}
+
+float DashboardView::draw_wrapped(Canvas &c, float x, float y, const std::string &text, float px, float max_w,
+                                  float line_h, int max_lines, Color color) {
+    size_t pos = 0;
+    for (int n = 1; pos < text.size() && n <= max_lines; n++, y += line_h) {
+        size_t end = pos;   // The end of the last word that fits.
+        while (n < max_lines && end < text.size()) {
+            const size_t next = std::min(text.find(' ', end + 1), text.size());
+            if (regular_.measure(text.substr(pos, next - pos), px) > max_w)
+                break;
+            end = next;
+        }
+        if (n == max_lines)
+            end = text.size();
+        else if (end == pos)   // One word is wider than the line.
+            end = std::min(text.find(' ', pos + 1), text.size());
+        regular_.draw(c, x, y, fit(regular_, text.substr(pos, end - pos), px, max_w), px, color);
+        pos = end + 1;
+    }
+    return y;
 }
 
 void DashboardView::render(Canvas &c, const Status &status, const std::vector<Choice> &choices,
@@ -293,6 +327,14 @@ void DashboardView::render_home(Canvas &c, const Status &s) {
         regular_.draw(c, r.x + 76, r.y + 79, fit(regular_, detail, 22, text_right - r.x - 76), 22, kMuted);
         const char *source = i == 1 ? "Headset eye tracking" : s.mouth_source == "usb" ? "USB camera" : "Headset mouth cameras";
         regular_.draw(c, r.x + 76, r.y + 111, source, 19, kMuted);
+    }
+    // The cards have no space for a long error, so the full text is below them and on the Diagnostics page.
+    if (const auto all = problems(s); !all.empty()) {
+        const Rect line{kMargin, cy + ch + 2, W - 2 * kMargin, 28};
+        const std::string more = all.size() > 1 ? " (+" + std::to_string(all.size() - 1) + " more)" : "";
+        regular_.draw(c, line.x, line.y + 21, fit(regular_, all.front(), 20, line.w - regular_.measure(more, 20)) + more, 20,
+                      hovered(line) ? kText : kRed);
+        hits_.push_back({Hit::OpenDiagnostics, line});
     }
 }
 
@@ -782,6 +824,11 @@ void DashboardView::render_capture_row(Canvas &c, float y, float row_h, const Ca
 void DashboardView::render_diagnostics(Canvas &c, const std::vector<Choice> &choices, const Status &s) {
     const float W = float(c.width());
     render_back(c, "Diagnostics");
+    // The space at the right of the title has the full text of the problems.
+    float py = 48;
+    for (const std::string &p : problems(s))
+        if (py < 150)
+            py = draw_wrapped(c, 400, py, p, 20, W - kMargin - 400, 25, int((150 - py) / 25) + 1, kRed);
     // Use shorter rows than Settings so that four rows and the log paths fit.
     constexpr float kRow = 112, d = (124 - kRow) / 2;
     float y = 160;
@@ -1036,27 +1083,7 @@ void DashboardView::render_camera_options(Canvas &c, const Status &s) {
     const std::string hint = cam.id == s.active_camera
                                  ? "The image after rotation and flips, as the model sees it."
                                  : "The preview shows while this camera is in use. Select it on the camera list.";
-    // Break the hint into lines that fit under the box.
-    float hy = box.y + box.h + 66;
-    std::string line;
-    size_t pos = 0;
-    while (pos <= hint.size()) {
-        size_t next = hint.find(' ', pos);
-        if (next == std::string::npos)
-            next = hint.size();
-        const std::string word = hint.substr(pos, next - pos);
-        const std::string tryline = line.empty() ? word : line + " " + word;
-        if (!line.empty() && regular_.measure(tryline, 20) > box.w) {
-            regular_.draw(c, box.x, hy, line, 20, kMuted);
-            hy += 28;
-            line = word;
-        } else {
-            line = tryline;
-        }
-        pos = next + 1;
-    }
-    if (!line.empty())
-        regular_.draw(c, box.x, hy, line, 20, kMuted);
+    draw_wrapped(c, box.x, box.y + box.h + 66, hint, 20, box.w, 28, 6, kMuted);
 
     auto emit = [&](const Rect &r, UsbCamera::Settings next) {
         fit_mode(cam, next);

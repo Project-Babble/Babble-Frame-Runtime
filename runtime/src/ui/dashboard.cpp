@@ -76,7 +76,7 @@ void Dashboard::set_status(const Status &s) {
         s.log_file != status_.log_file || s.choice_hints != status_.choice_hints || s.capture != status_.capture ||
         s.update != status_.update || s.link.native != status_.link.native || s.link.osc != status_.link.osc ||
         s.link.more != status_.link.more || s.outputs != status_.outputs || s.pc_address != status_.pc_address ||
-        s.output_error != status_.output_error || s.cameras != status_.cameras)
+        s.output_error != status_.output_error || s.notices != status_.notices || s.cameras != status_.cameras)
         dirty_ = true;
     status_ = s;
 }
