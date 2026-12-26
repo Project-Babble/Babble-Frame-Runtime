@@ -342,6 +342,10 @@ int main(int argc, char **argv) {
             fs::remove_all(d, ec);
             Log("removed %s%s", d.c_str(), ec ? " (failed)" : "");
         }
+        const char *home = getenv("HOME");
+        const fs::path captures = fs::path(home ? home : "/") / ".local/share/babble-frame-runtime/captures";
+        if (fs::is_directory(captures, ec) && !fs::is_empty(captures, ec))
+            Log("your eye and mouth recordings are not removed; they are in %s", captures.c_str());
     }
 
     // SteamVR reads the driver list when it starts, so a restart is necessary only if vrserver runs.

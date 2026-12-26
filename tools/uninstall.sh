@@ -7,7 +7,8 @@
 #   --dir         the installed driver folder
 #                 (default: ~/.local/share/babble-frame-runtime/babble)
 #   --purge       also remove settings and logs (~/.config/babble-frame-runtime,
-#                 ~/.local/state/babble-frame-runtime)
+#                 ~/.local/state/babble-frame-runtime); recordings stay, and
+#                 the script prints where they are
 #   --no-restart  don't restart SteamVR (see below)
 #
 # The folder is unregistered from SteamVR, SteamVR is restarted so the driver
@@ -26,11 +27,25 @@ while [[ $# -gt 0 ]]; do
     --dir) dir="${2:?--dir needs a value}"; shift 2 ;;
     --purge) purge=true; shift ;;
     --no-restart) restart=false; shift ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
 dir="${dir%/}"
+
+# Tells the user about data that --purge does not delete.
+report_left() {
+  local data="$HOME/.local/share/babble-frame-runtime" d
+  for d in "$data/captures" "$data/apps"; do
+    [[ -d "$d" && -n "$(ls -A "$d")" ]] || continue
+    if [[ "$d" == */captures ]]; then
+      echo "NOTE: your eye and mouth recordings are still on this headset: $d ($(du -sh "$d" | cut -f1))"
+    else
+      echo "NOTE: the dataset capture app is still on this headset: $d ($(du -sh "$d" | cut -f1))"
+    fi
+    echo "      To delete this: rm -r \"$d\""
+  done
+}
 
 setup="$dir/bin/linuxarm64/babble-setup"
 if [[ -x "$setup" ]]; then
@@ -48,6 +63,7 @@ else
     rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/babble-frame-runtime" \
            "${XDG_STATE_HOME:-$HOME/.local/state}/babble-frame-runtime"
     echo "removed settings and logs"
+    report_left
   fi
   exit 0
 fi
@@ -63,3 +79,4 @@ rm -rf "$dir"
 [[ "$(dirname "$dir")" == "$HOME/.local/share/babble-frame-runtime" ]] && rm -f "$(dirname "$dir")/uninstall.sh"
 rmdir "$(dirname "$dir")" 2>/dev/null || true
 echo "removed $dir"
+if $purge; then report_left; fi
