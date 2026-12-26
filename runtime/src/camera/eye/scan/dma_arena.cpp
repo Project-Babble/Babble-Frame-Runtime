@@ -78,6 +78,16 @@ void DmaArena::copy(size_t off, uint8_t *out, size_t len) const {
     std::atomic_signal_fence(std::memory_order_seq_cst);
 }
 
+void DmaArena::copy_rows(size_t off, size_t stride, size_t rows, size_t len, uint8_t *out) const {
+    assert(rows == 0 || off + (rows - 1) * stride + len <= len_);
+    for (size_t y = 0; y < rows; y++)
+        drop_lines(ptr_ + off + y * stride, len);
+    barrier();
+    for (size_t y = 0; y < rows; y++)
+        memcpy(out + y * len, ptr_ + off + y * stride, len);
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+}
+
 void DmaArena::copy_each(std::span<const size_t> off, size_t len, uint8_t *out) const {
     for (size_t o : off) {
         assert(o + len <= len_);

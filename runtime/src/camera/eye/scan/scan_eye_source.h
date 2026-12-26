@@ -65,8 +65,7 @@ private:
     void update_clock_offset();
     void read_rate_word();
     bool index_reached(const eyescan::SlotWatcher &watcher, size_t k) const;
-    bool make_frame(int side, const uint8_t *slot, uint64_t capture_ns, uint64_t arrival_ns, uint32_t seq,
-                    FramePtr *out);
+    std::shared_ptr<Frame> copy_frame(int side, size_t off);
 
     nlohmann::json cfg_;
     std::string name_;
@@ -78,7 +77,6 @@ private:
     bool tracking_ = true;   // Only the main thread uses this.
 
     Crop crop_[2];                  // [0] = lower-address group ("left"), [1] = higher-address group ("right").
-    size_t copy_len_ = 0;           // Bytes copied from the start of each slot header.
     std::vector<uint32_t> candidates_;
 
     DspClient client_;

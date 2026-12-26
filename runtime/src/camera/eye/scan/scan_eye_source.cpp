@@ -47,7 +47,6 @@ ScanEyeSource::ScanEyeSource(const nlohmann::json &cfg, SourceDeps deps)
     const nlohmann::json full = nlohmann::json::array({0, 0, kHeight, kWidth});
     const auto crops = cfg_.value("crop", nlohmann::json::object());
     const char *keys[2] = {"left", "right"};
-    copy_len_ = kHeaderBytes + kFrameBytes;
     for (int s = 0; s < 2; s++) {
         const nlohmann::json a = crops.value(keys[s], full);
         int64_t v[4] = {0, 0, 0, 0};
@@ -207,29 +206,22 @@ bool ScanEyeSource::index_reached(const SlotWatcher &watcher, size_t k) const {
     return i < kSlotsPerCamera && watcher.stamp(side * kSlotsPerCamera + i) >= watcher.stamp(k);
 }
 
-bool ScanEyeSource::make_frame(int side, const uint8_t *slot, uint64_t capture_ns, uint64_t arrival_ns, uint32_t seq,
-                               FramePtr *out) {
+// Copies the crop of the frame at `off`, or returns null when no frame buffer is free.
+std::shared_ptr<Frame> ScanEyeSource::copy_frame(int side, size_t off) {
     auto frame = pool_->acquire();
     if (!frame) {
         pool_exhausted_.add();
-        return false;
+        return nullptr;
     }
     const Crop &c = crop_[side];
-    const uint8_t *base = slot + kHeaderBytes;
-    uint8_t *dst = const_cast<uint8_t *>(frame->data);
-    for (uint32_t y = 0; y < c.h; y++)
-        memcpy(dst + size_t(y) * c.w, base + size_t(c.y + y) * kStride + c.x, c.w);
+    arena_.copy_rows(off + size_t(c.y) * kStride + c.x, kStride, c.h, c.w, const_cast<uint8_t *>(frame->data));
     frame->origin = side ? FrameOrigin::EyeR : FrameOrigin::EyeL;
     frame->fmt = PixelFormat::Gray8;
     frame->width = c.w;
     frame->height = c.h;
     frame->stride = c.w;
     frame->size = size_t(c.w) * c.h;
-    frame->capture_ns = capture_ns;
-    frame->arrival_ns = arrival_ns;
-    frame->seq = seq;
-    *out = std::move(frame);
-    return true;
+    return frame;
 }
 
 namespace {
@@ -321,8 +313,8 @@ bool ScanEyeSource::search(Ring *ring) {
 
 void ScanEyeSource::stream(const Ring &ring) {
     for (size_t o : ring.off) {
-        if (o < kHeaderBytes || o - kHeaderBytes + copy_len_ > arena_.size()) {
-            thread_error_ = "a ring slot is too near the end of the buffer for the crop";
+        if (o < kHeaderBytes || o + kFrameBytes > arena_.size()) {
+            thread_error_ = "a ring slot is too near the end of the buffer";
             failed_ = true;
             return;
         }
@@ -340,8 +332,8 @@ void ScanEyeSource::stream(const Ring &ring) {
     uint64_t quiet_ns = 0;          // A frame must stay the same for this time and at least one poll.
     int last_slot[2] = {-1, -1};    // The last slot that was taken.
     uint32_t taken[2] = {0, 0};
-    std::vector<uint8_t> tmp(copy_len_), pend[2] = {std::vector<uint8_t>(copy_len_), std::vector<uint8_t>(copy_len_)};
-    uint64_t pend_arrival[2] = {0, 0};
+    std::shared_ptr<Frame> pend[2];   // The newest frame of each side, or null when no one wants its pixels.
+    uint64_t pend_arrival[2] = {0, 0}, copy_ns[2] = {0, 0};
     uint64_t last_stamp[2] = {0, 0};
     CamRate rate[2];
     StampPairer pairer;
@@ -408,28 +400,36 @@ void ScanEyeSource::stream(const Ring &ring) {
                 watcher.done(k);
                 continue;
             }
-            const bool late = use_index && !index_reached(watcher, k);
-            if (late && now - watcher.changed_ns(k) < kIndexWaitNs) {
-                wait[g] = true;
-                continue;
-            }
-            if (!watcher.ready(arena_, k, now, quiet_ns)) {
-                wait[g] = true;
-                recheck(g);
-                continue;
-            }
-            arena_.copy(ring.off[k] - kHeaderBytes, tmp.data(), copy_len_);
-            if (!watcher.confirm(arena_, k, now)) {
-                torn_copies_.add();
-                wait[g] = true;
-                continue;
-            }
-            last_slot[g] = int(k);
-            taken[g]++;
-            index_misses = late ? index_misses + 1 : 0;
-            if (index_misses == kIndexMisses) {
-                LOG.warn("eye: the index word does not follow the frames, so it is not used");
-                use_index = false;
+            IFrameTap *tap = tap_.load(std::memory_order_relaxed);
+            std::shared_ptr<Frame> frame;
+            if (pair_count % divisor_.load(std::memory_order_relaxed) == 0 || (tap && tap->tap_wanted())) {
+                const bool late = use_index && !index_reached(watcher, k);
+                if (late && now - watcher.changed_ns(k) < kIndexWaitNs) {
+                    wait[g] = true;
+                    continue;
+                }
+                if (!watcher.ready(arena_, k, now, quiet_ns)) {
+                    wait[g] = true;
+                    recheck(g);
+                    continue;
+                }
+                const uint64_t t0 = mono_ns();
+                frame = copy_frame(g, ring.off[k]);
+                copy_ns[g] = mono_ns() - t0;
+                if (!watcher.confirm(arena_, k, now)) {
+                    torn_copies_.add();
+                    wait[g] = true;
+                    continue;
+                }
+                last_slot[g] = int(k);
+                taken[g]++;
+                index_misses = late ? index_misses + 1 : 0;
+                if (index_misses == kIndexMisses) {
+                    LOG.warn("eye: the index word does not follow the frames, so it is not used");
+                    use_index = false;
+                }
+            } else {
+                watcher.done(k);   // The header is enough when no one wants this pair.
             }
             if (t <= last_stamp[g]) {
                 stale_frames_.add();
@@ -439,7 +439,7 @@ void ScanEyeSource::stream(const Ring &ring) {
             rate[g].push(t);
             missed_frames_.add(rate[g].take_missed());
             (g ? side_r_ : side_l_).tick();
-            pend[g].swap(tmp);
+            pend[g] = std::move(frame);
             pend_arrival[g] = now;
             bool replaced = false;
             pairer.put(g, t, &replaced);
@@ -462,21 +462,23 @@ void ScanEyeSource::stream(const Ring &ring) {
             got_pair_ = true;
             if (fps > 0 && std::fabs(fps - camera_fps_) > 0.05 * camera_fps_)
                 publish_rate(fps);
-            IFrameTap *tap = tap_.load(std::memory_order_relaxed);
             const bool want_tap = tap && tap->tap_wanted();
             const bool forward = pair_count++ % divisor_.load(std::memory_order_relaxed) == 0;
-            if (!forward && !want_tap)
+            if ((!forward && !want_tap) || !pend[0] || !pend[1])
                 continue;
 
             const uint64_t cap_l = to_mono(pairer.stamp(0));
             const uint64_t cap_r = to_mono(pairer.stamp(1));
-            const uint64_t t0 = mono_ns();
             StereoFrame sf;
             seq++;
-            if (!make_frame(0, pend[0].data(), cap_l, pend_arrival[0], seq, &sf.left) ||
-                !make_frame(1, pend[1].data(), cap_r, pend_arrival[1], seq, &sf.right))
-                continue;
-            copy_time_.add(mono_ns() - t0);
+            for (int side = 0; side < 2; side++) {
+                pend[side]->capture_ns = side ? cap_r : cap_l;
+                pend[side]->arrival_ns = pend_arrival[side];
+                pend[side]->seq = seq;
+            }
+            sf.left = std::move(pend[0]);
+            sf.right = std::move(pend[1]);
+            copy_time_.add(copy_ns[0] + copy_ns[1]);
             sf.skew_ns = int64_t(cap_l) - int64_t(cap_r);
             sf.capture_ns = cap_r + uint64_t(sf.skew_ns / 2);
             pair_skew_.add(uint64_t(std::llabs(sf.skew_ns)));

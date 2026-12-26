@@ -31,6 +31,8 @@ public:
     uint64_t fingerprint(size_t off, size_t len) const;
     // Copies [off, off + len) to out, fresh from memory.
     void copy(size_t off, uint8_t *out, size_t len) const;
+    // Copies `rows` rows of `len` bytes that start `stride` bytes apart, and leaves no gaps in `out`.
+    void copy_rows(size_t off, size_t stride, size_t rows, size_t len, uint8_t *out) const;
     // Copies `len` bytes from each offset to `out`, one after the other, with one wait for all of them.
     void copy_each(std::span<const size_t> off, size_t len, uint8_t *out) const;
     // The full buffer, fresh from memory. Only the ring search uses this.

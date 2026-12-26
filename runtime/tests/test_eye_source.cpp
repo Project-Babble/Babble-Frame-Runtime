@@ -217,3 +217,33 @@ TEST_CASE("eye source: the camera rate is known at the start and follows a chang
     CHECK(r.src->camera_fps() == doctest::Approx(15).epsilon(0.1));
     CHECK(r.stat()["eye.missed_frames"] == 0);
 }
+
+TEST_CASE("eye source: the rate divisor skips pairs, and a tap still gets all of them") {
+    struct Tap : IFrameTap {
+        bool tap_wanted() const override { return wanted; }
+        void tap_frames(const std::string &, const StereoFrame &f) override {
+            torn += EyeServiceSim::tag(*f.left) < 0 || EyeServiceSim::tag(*f.left) != EyeServiceSim::tag(*f.right);
+            count++;
+        }
+        std::atomic<bool> wanted{false};
+        std::atomic<size_t> count{0}, torn{0};
+    } tap;
+    const std::string name = service_name();
+    EyeServiceSim sim(name);
+    REQUIRE(sim.start());
+    Reader r(name, {{"rate_divisor", 3}});
+    r.src->set_frame_tap(&tap);
+    std::vector<int> tags;
+    while (tags.size() < 10 && r.run_pairs(1, 3))
+        tags.push_back(EyeServiceSim::tag(*r.pairs.back().left));
+    REQUIRE(tags.size() == 10);
+    CHECK(uint8_t(tags[9] - tags[0]) == 27);
+    CHECK(tap.count == 0);
+    CHECK(r.torn == 0);
+    tap.wanted = true;
+    const size_t before = r.count;
+    REQUIRE(r.run(3, [&] { return tap.count >= 30; }));
+    CHECK(r.count - before <= 12);
+    CHECK(tap.torn == 0);
+    r.src->shutdown();
+}
