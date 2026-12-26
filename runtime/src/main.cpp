@@ -149,6 +149,9 @@ json load(const Options &opt) {
     }
     for (const auto &fix : cl.type_fixes)
         LOG.warn("config: %s; using the default", fix.c_str());
+    for (const auto &key : cl.old_defaults)
+        LOG.warn("config: %s has the default of an old version, which does not work now; using the new default",
+                 key.c_str());
     if (!cl.legacy_output.empty())
         LOG.info("config: the saved output \"%s\" is now the switch of that output, and the other outputs are off",
                  cl.legacy_output.c_str());

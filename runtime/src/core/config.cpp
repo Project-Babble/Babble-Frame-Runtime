@@ -157,6 +157,24 @@ bool migrate_face_mirror(json &config, const std::vector<const json *> &layers) 
     return true;
 }
 
+std::vector<std::string> reset_old_defaults(json &config, const json &defaults) {
+    // The eye image of the versions before 1.4 was 512x512, and their pupil model took a crop of 128 px.
+    static const std::pair<const char *, json> kOld[] = {
+        {"/sources/eye/crop/left", {16, 56, 400, 400}},
+        {"/sources/eye/crop/right", {16, 0, 400, 400}},
+        {"/pipelines/eye/pupil_crop_px", 128},
+    };
+    std::vector<std::string> reset;
+    for (const auto &[id, old] : kOld) {
+        const json::json_pointer ptr(id);
+        if (!config.contains(ptr) || config[ptr] != old || !defaults.contains(ptr))
+            continue;
+        config[ptr] = defaults[ptr];
+        reset.push_back(id);
+    }
+    return reset;
+}
+
 std::filesystem::path default_settings_file() { return paths::config_dir() / "settings.json"; }
 
 bool replace_file(const std::filesystem::path &file, const std::string &text, std::string *error) {
@@ -243,8 +261,10 @@ ConfigLoad load_config(const std::optional<std::filesystem::path> &user_file_ove
         leaves(settings_layer, "", out.settings_overrides);
     out.legacy_output = migrate_output_choice(out.config, {&user_layer, &settings_layer});
     migrate_face_mirror(out.config, {&user_layer, &settings_layer});
-    if (defaults)
+    if (defaults) {
         out.type_fixes = fix_types(out.config, *defaults);
+        out.old_defaults = reset_old_defaults(out.config, *defaults);
+    }
     return out;
 }
 

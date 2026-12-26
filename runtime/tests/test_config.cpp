@@ -278,6 +278,22 @@ TEST_CASE("values of the wrong type are reset to the default and reported") {
     CHECK(cfg["extra"] == 1);
 }
 
+TEST_CASE("crop values copied from the defaults of an old version are reset, and other values stay") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("babble_cfg_old_" + std::to_string(getpid()));
+    fs::create_directories(dir);
+    const fs::path user = dir / "config.json";
+    std::ofstream(user) << R"({"sources": {"eye": {"crop": {"left": [16, 56, 400, 400], "right": [10, 20, 300, 300]}}},
+                               "pipelines": {"eye": {"pupil_crop_px": 128}}})";
+    ConfigLoad cl = load_config(user, dir / "none.json");
+    REQUIRE(cl.user_loaded);
+    CHECK(cl.config["sources"]["eye"]["crop"]["left"] == json{0, 0, 400, 400});
+    CHECK(cl.config["sources"]["eye"]["crop"]["right"] == json{10, 20, 300, 300});
+    CHECK(cl.config["pipelines"]["eye"]["pupil_crop_px"] == 0);
+    CHECK(cl.old_defaults == std::vector<std::string>{"/sources/eye/crop/left", "/pipelines/eye/pupil_crop_px"});
+    fs::remove_all(dir);
+}
+
 TEST_CASE("the loader resets a value of the wrong type in config.json") {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("babble_cfg_type_" + std::to_string(getpid()));
