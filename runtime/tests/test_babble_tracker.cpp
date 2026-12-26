@@ -323,6 +323,27 @@ TEST_CASE("a JPEG with padding after its end decodes, and one without an end doe
     CHECK(uvc::jpeg_size(short_one.data(), short_one.size()) == 0);
 }
 
+TEST_CASE("a JPEG without Huffman tables decodes with the standard tables") {
+    const auto jpg = read_file("babble_tracker_frame.jpg");   // The tracker sends the standard tables.
+    std::vector<uint8_t> bare(jpg.begin(), jpg.begin() + 2);
+    size_t i = 2;
+    for (bool scan = false; !scan;) {
+        REQUIRE(i + 4 <= jpg.size());
+        const size_t end = i + 2 + size_t(jpg[i + 2] << 8 | jpg[i + 3]);
+        scan = jpg[i + 1] == 0xda;
+        if (jpg[i + 1] != 0xc4)
+            bare.insert(bare.end(), jpg.begin() + long(i), jpg.begin() + long(end));
+        i = end;
+    }
+    bare.insert(bare.end(), jpg.begin() + long(i), jpg.end());
+    REQUIRE(bare.size() == jpg.size() - 432);
+    std::vector<uint8_t> want(240 * 240), got(240 * 240);
+    int w = 0, h = 0;
+    REQUIRE(jpeg::decode_gray(jpg.data(), jpg.size(), want.data(), want.size(), &w, &h));
+    REQUIRE(jpeg::decode_gray(bare.data(), bare.size(), got.data(), got.size(), &w, &h));
+    CHECK(got == want);
+}
+
 TEST_CASE("the mono face model (fp16) matches ONNX Runtime on a tracker frame") {
     ExecuTorchRunner::set_threads(1);
     ExecuTorchRunner r;
