@@ -885,6 +885,7 @@ TEST_CASE("the H2 row of the DSP page shows the state with the colours of the ot
     };
     const std::pair<H2Status::State, uint32_t> colors[] = {{H2Status::State::Running, 0x3fcf73},
                                                          {H2Status::State::Starting, 0xf2b33d},
+                                                         {H2Status::State::Waiting, 0xf2b33d},
                                                          {H2Status::State::Error, 0xf0544f},
                                                          {H2Status::State::Off, 0x6b6b6b}};
     for (const auto &[state, rgb] : colors) {

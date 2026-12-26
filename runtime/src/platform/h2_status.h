@@ -13,7 +13,7 @@ namespace babble {
 
 // The state of the H2 hypervisor on the compute DSP, as the files of its service and the sensors give it.
 struct H2Status {
-    enum class State { Off, Starting, Running, Error };
+    enum class State { Off, Starting, Waiting, Running, Error };   // Waiting needs the user or SteamVR.
     bool installed = false;
     State state = State::Off;
     std::string line;   // The reason from the H2 service, or empty if H2 runs or gives no reason.

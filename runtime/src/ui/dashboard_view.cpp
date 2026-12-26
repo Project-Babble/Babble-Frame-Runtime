@@ -109,6 +109,17 @@ std::string page_summary(const std::vector<Choice> &choices, ChoicePage page) {
     return out;
 }
 
+const char *h2_word(H2Status::State s) {
+    switch (s) {
+    case H2Status::State::Running: return "Running";
+    case H2Status::State::Starting: return "Starting";
+    case H2Status::State::Waiting: return "Waiting";
+    case H2Status::State::Error: return "Error";
+    case H2Status::State::Off: return "Off";
+    }
+    return "";
+}
+
 // Returns the line of the H2 row, with a text for the states in which the H2 service gives no reason.
 std::string h2_line(const H2Status &h2) {
     if (!h2.line.empty())
@@ -945,14 +956,11 @@ void DashboardView::render_dsp(Canvas &c, const std::vector<Choice> &choices, co
     {
         using S = H2Status::State;
         const float tx = render_block(c, y, Icon::Rate, kRow), mid = y + kRow / 2 - 2;
-        const Color color = h2.state == S::Running    ? kGreen
-                            : h2.state == S::Starting ? kAmber
-                            : h2.state == S::Error    ? kRed
-                                                      : kGrey;
-        const std::string tag = h2.state == S::Running    ? "Running"
-                                : h2.state == S::Starting ? "Starting"
-                                : h2.state == S::Error    ? "Error"
-                                                          : "Off";
+        const Color color = h2.state == S::Running                               ? kGreen
+                            : h2.state == S::Starting || h2.state == S::Waiting ? kAmber
+                            : h2.state == S::Error                               ? kRed
+                                                                                 : kGrey;
+        const std::string tag = h2_word(h2.state);
         const float left = W - kMargin - 24 - regular_.measure(tag, 24);
         c.fill_circle(left - 22, mid, 8, color);
         regular_.draw(c, left, mid + regular_.cap_height(24) / 2, tag, 24, kMuted);

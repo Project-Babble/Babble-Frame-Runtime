@@ -301,13 +301,18 @@ int main(int argc, char **argv) {
         error.dsp.pair_ms = 1.3;
         error.dsp.gaze_hz = 90;
         error.dsp.model = "0731e72e";
+        Status waiting = starting_h2;
+        waiting.dsp.h2.state = S::Waiting;
+        waiting.dsp.h2.line = "H2 did not start. It tries again after SteamVR restarts.";
+        waiting.choice_hints[row] = "On the CPU. " + waiting.dsp.h2.line;
         Status cameras_off = today;
         cameras_off.choice_hints[row] = "The eye cameras are not running.";
         cameras_off.dsp = {today.dsp.h2, true};
         cameras_off.dsp.gaze_hz = 0;
         cameras_off.dsp.model = "0731e72e";
         const std::pair<const char *, const Status *> states[] = {
-            {"good", &good}, {"today", &today}, {"wrong_model", &wrong}, {"starting", &starting_h2}, {"error", &error},
+            {"good", &good}, {"today", &today}, {"wrong_model", &wrong}, {"starting", &starting_h2}, {"waiting", &waiting},
+            {"error", &error},
             {"cameras_off", &cameras_off}, {"not_installed", &tracking}};
         for (const auto &[name, st] : states) {
             view.set_page(DashboardView::Page::Dsp);

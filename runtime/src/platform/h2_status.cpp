@@ -34,12 +34,15 @@ bool has(const std::string &text, const char *part) { return text.find(part) != 
 // The H2 service gives only a text, so a text that is not known here counts as an error.
 H2Status::State state_of(const std::string &line) {
     using S = H2Status::State;
-    for (const char *part : {"H2 is starting", "H2 waits", "H2 tries", "It tries again"})
-        if (has(line, part))
-            return S::Starting;
     for (const char *part : {"The headset sleeps", "H2 is stopp", "H2 is switched off", "H2 is off after a sleep"})
         if (has(line, part))
             return S::Off;
+    for (const char *part : {"H2 waits", "when you take the headset off", "after SteamVR restarts"})
+        if (has(line, part))
+            return S::Waiting;
+    for (const char *part : {"H2 is starting", "It tries again"})
+        if (has(line, part))
+            return S::Starting;
     return S::Error;
 }
 
