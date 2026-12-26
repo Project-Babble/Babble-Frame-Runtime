@@ -5,9 +5,15 @@
 #include "defaults_json.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <optional>
 #include <sstream>
+
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace {
 const babble::log::Logger LOG("config");
@@ -147,6 +153,39 @@ bool migrate_face_mirror(json &config, const std::vector<const json *> &layers) 
 
 std::filesystem::path default_settings_file() { return paths::config_dir() / "settings.json"; }
 
+bool replace_file(const std::filesystem::path &file, const std::string &text, std::string *error) {
+    std::filesystem::path tmp = file;
+    tmp += ".tmp";
+    auto fail = [&](const std::string &what) {
+        if (error)
+            *error = what + ": " + strerror(errno);
+        unlink(tmp.c_str());
+        return false;
+    };
+    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return fail("cannot write " + tmp.string());
+    size_t done = 0;
+    while (done < text.size()) {
+        const ssize_t n = write(fd, text.data() + done, text.size() - done);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        done += size_t(n);
+    }
+    const bool written = done == text.size() && fsync(fd) == 0;
+    const int write_errno = errno;
+    if (close(fd) != 0 || !written) {
+        if (!written)
+            errno = write_errno;
+        return fail("cannot write " + tmp.string());
+    }
+    if (rename(tmp.c_str(), file.c_str()) != 0)
+        return fail("cannot replace " + file.string());
+    return true;
+}
+
 bool save_setting(const std::filesystem::path &settings_file, const json::json_pointer &where, const json &value,
                   std::string *error) {
     json doc = json::object();
@@ -171,22 +210,7 @@ bool save_setting(const std::filesystem::path &settings_file, const json::json_p
         }
     }
     doc[where] = value;
-    std::filesystem::path tmp = settings_file;
-    tmp += ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::trunc);
-        out << doc.dump(2) << "\n";
-        if (!out) {
-            if (error)
-                *error = "cannot write " + tmp.string();
-            return false;
-        }
-    }
-    std::error_code ec;
-    std::filesystem::rename(tmp, settings_file, ec);
-    if (ec && error)
-        *error = ec.message();
-    return !ec;
+    return replace_file(settings_file, doc.dump(2) + "\n", error);
 }
 
 ConfigLoad load_config(const std::optional<std::filesystem::path> &user_file_override,

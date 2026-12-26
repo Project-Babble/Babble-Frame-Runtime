@@ -5,12 +5,14 @@
 #include "platform/diagnostics.h"
 #include "platform/steamvr_settings.h"
 
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <set>
 
+#include <sys/resource.h>
 #include <unistd.h>
 
 using namespace babble;
@@ -136,6 +138,31 @@ TEST_CASE("settings.json layers over config.json and save_setting keeps other va
     std::ifstream in(user);
     std::string text((std::istreambuf_iterator<char>(in)), {});
     CHECK(text.find("hand-edited") != std::string::npos);
+    fs::remove_all(dir);
+}
+
+TEST_CASE("a setting that cannot be written reports an error and keeps the old file") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("babble_cfg_full_" + std::to_string(getpid()));
+    fs::create_directories(dir);
+    const fs::path settings = dir / "settings.json";
+    std::string err;
+    REQUIRE(save_setting(settings, json::json_pointer("/pc_address"), "10.0.0.2", &err));
+    // A file size limit makes the write fail as on a full disk.
+    rlimit old{};
+    REQUIRE(getrlimit(RLIMIT_FSIZE, &old) == 0);
+    const rlimit none{0, old.rlim_max};
+    const auto old_handler = signal(SIGXFSZ, SIG_IGN);
+    REQUIRE(setrlimit(RLIMIT_FSIZE, &none) == 0);
+    const bool saved = save_setting(settings, json::json_pointer("/pc_address"), "10.0.0.3", &err);
+    setrlimit(RLIMIT_FSIZE, &old);
+    signal(SIGXFSZ, old_handler);
+    CHECK_FALSE(saved);
+    CHECK(err.find("settings.json.tmp") != std::string::npos);
+    CHECK_FALSE(fs::exists(dir / "settings.json.tmp"));
+    ConfigLoad cl = load_config(dir / "none.json", settings);
+    CHECK(cl.settings_loaded);
+    CHECK(cl.config["pc_address"] == "10.0.0.2");
     fs::remove_all(dir);
 }
 

@@ -34,6 +34,9 @@ ConfigLoad load_config(const std::optional<std::filesystem::path> &user_file_ove
 // Returns $XDG_CONFIG_HOME/babble-frame-runtime/settings.json.
 std::filesystem::path default_settings_file();
 
+// Writes a file completely and to the disk before it replaces the old one, and keeps the old file on an error.
+bool replace_file(const std::filesystem::path &file, const std::string &text, std::string *error);
+
 // Sets one value in the settings file and replaces the file atomically.
 bool save_setting(const std::filesystem::path &settings_file, const json::json_pointer &where, const json &value,
                   std::string *error);
