@@ -12,7 +12,7 @@ namespace babble::uvc {
 
 namespace {
 
-constexpr uint8_t kInterface = 0x04, kEndpoint = 0x05, kClassInterface = 0x24;
+constexpr uint8_t kConfig = 0x02, kInterface = 0x04, kEndpoint = 0x05, kClassInterface = 0x24;
 constexpr uint8_t kVideoClass = 0x0e, kControlSub = 0x01, kStreamingSub = 0x02;
 constexpr uint8_t kVcHeader = 0x01;
 constexpr uint8_t kVsFormatUncompressed = 0x04, kVsFrameUncompressed = 0x05, kVsFormatMjpeg = 0x06,
@@ -44,6 +44,9 @@ FormatKind kind_of_guid(const uint8_t *guid) {
 }
 
 bool usable(const Format &f) { return f.kind != FormatKind::Unknown && !f.frames.empty(); }
+bool usable(const Info &info) {
+    return std::any_of(info.formats.begin(), info.formats.end(), [](const Format &f) { return usable(f); });
+}
 
 }
 
@@ -88,16 +91,25 @@ std::optional<Info> parse_config(const uint8_t *data, size_t size, std::string *
         if (len < 2 || i + len > size)
             break;
         const uint8_t *d = data + i;
+        if (type == kConfig && usable(info))
+            break;   // The sysfs file also has the other configurations of the device.
         if (type == kInterface && len >= 9) {
             cur_iface = d[2];
             cur_alt = d[3];
             cur_class = d[5];
             cur_sub = d[6];
             cur_format = nullptr;
-            if (cur_class == kVideoClass && cur_sub == kControlSub && info.control_iface == 0xff)
+            if (cur_class == kVideoClass && cur_sub == kControlSub && !usable(info))
                 info.control_iface = cur_iface;
-            if (cur_class == kVideoClass && cur_sub == kStreamingSub && info.stream_iface == 0xff)
+            // Use the first streaming interface that has a usable format, with its own endpoints and formats only.
+            if (cur_class == kVideoClass && cur_sub == kStreamingSub && cur_iface != info.stream_iface && !usable(info)) {
                 info.stream_iface = cur_iface;
+                info.endpoint = 0;
+                info.endpoint_max_packet = 0;
+                info.bulk = false;
+                info.alts.clear();
+                info.formats.clear();
+            }
         } else if (type == kEndpoint && len >= 7 && cur_class == kVideoClass && cur_sub == kStreamingSub &&
                    cur_iface == info.stream_iface && (d[2] & 0x80)) {
             const uint16_t w = u16(d + 4);
@@ -109,7 +121,8 @@ std::optional<Info> parse_config(const uint8_t *data, size_t size, std::string *
                 // Bits 11 and 12 are the extra transactions in each microframe of a high-bandwidth endpoint.
                 info.alts.push_back({cur_alt, d[2], uint32_t(w & 0x7ff) * (1 + ((w >> 11) & 3))});
             }
-        } else if (type == kClassInterface && len >= 3 && cur_class == kVideoClass) {
+        } else if (type == kClassInterface && len >= 3 && cur_class == kVideoClass &&
+                   (cur_iface == info.stream_iface || cur_iface == info.control_iface)) {
             const uint8_t sub = d[2];
             if (cur_sub == kControlSub && sub == kVcHeader && len >= 5) {
                 info.bcd_uvc = u16(d + 3);
@@ -157,7 +170,7 @@ std::optional<Info> parse_config(const uint8_t *data, size_t size, std::string *
             *error = "no video streaming interface";
         return std::nullopt;
     }
-    if (std::none_of(info.formats.begin(), info.formats.end(), usable)) {
+    if (!usable(info)) {
         if (error)
             *error = "no MJPEG, YUY2, UYVY, NV12 or grey format";
         return std::nullopt;

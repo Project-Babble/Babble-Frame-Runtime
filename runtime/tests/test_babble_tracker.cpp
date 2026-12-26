@@ -131,6 +131,54 @@ TEST_CASE("UVC descriptors of an isochronous camera parse to its MJPEG and YUY2 
     CHECK(uvc::format_from_key("h264") == uvc::FormatKind::Unknown);
 }
 
+TEST_CASE("a device with two video interfaces gives the formats of one interface") {
+    // Makes a control and a streaming interface with one 640x480 format and one bulk endpoint.
+    auto function = [](uint8_t iface, const char *fourcc) {
+        const uint8_t ctl = iface, str = uint8_t(iface + 1);
+        std::vector<uint8_t> d{9, 4, ctl, 0, 0, 0x0e, 1, 0, 0, 5, 0x24, 1, 0x10, 1,
+                               9, 4, str, 0, 1, 0x0e, 2, 0, 0};
+        if (fourcc) {
+            std::vector<uint8_t> f(27, 0);
+            f[0] = 27, f[1] = 0x24, f[2] = 4, f[3] = 1, f[21] = 16;
+            std::copy(fourcc, fourcc + 4, f.begin() + 5);
+            d.insert(d.end(), f.begin(), f.end());
+        } else {
+            d.insert(d.end(), {11, 0x24, 6, 1, 1, 0, 0, 0, 0, 0, 0});
+        }
+        std::vector<uint8_t> f(30, 0);
+        f[0] = 30, f[1] = 0x24, f[2] = fourcc ? 5 : 7, f[3] = 1, f[25] = 1;
+        f[5] = 640 & 0xff, f[6] = 640 >> 8, f[7] = 480 & 0xff, f[8] = 480 >> 8;
+        d.insert(d.end(), f.begin(), f.end());
+        d.insert(d.end(), {7, 5, uint8_t(0x81 + str), 2, 0, 2, 0});
+        return d;
+    };
+    auto parse = [](std::vector<uint8_t> a, const std::vector<uint8_t> &b) {
+        a.insert(a.end(), b.begin(), b.end());
+        return uvc::parse_config(a.data(), a.size());
+    };
+    auto info = parse(function(0, "YUY2"), function(2, nullptr));
+    REQUIRE(info);
+    CHECK(info->control_iface == 0);
+    CHECK(info->stream_iface == 1);
+    CHECK(info->endpoint == 0x82);
+    REQUIRE(info->formats.size() == 1);
+    CHECK(info->formats[0].kind == uvc::FormatKind::Yuy2);
+    // An infrared camera with an unknown format comes first, so the second camera is used.
+    info = parse(function(0, "L8IR"), function(2, nullptr));
+    REQUIRE(info);
+    CHECK(info->control_iface == 2);
+    CHECK(info->stream_iface == 3);
+    CHECK(info->endpoint == 0x84);
+    REQUIRE(info->formats.size() == 1);
+    CHECK(info->formats[0].kind == uvc::FormatKind::Mjpeg);
+    // A second configuration repeats the interface numbers and adds nothing.
+    auto second = function(0, "YUY2");
+    second.insert(second.begin(), {9, 2, 0, 0, 2, 2, 0, 0x80, 50});
+    info = parse(function(0, "YUY2"), second);
+    REQUIRE(info);
+    CHECK(info->formats.size() == 1);
+}
+
 TEST_CASE("uncompressed UVC frames convert to grayscale and wrong sizes are rejected") {
     std::vector<uint8_t> out(16);
     int w = 0, h = 0;
