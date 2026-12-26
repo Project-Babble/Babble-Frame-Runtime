@@ -454,6 +454,29 @@ TEST_CASE("eye scan: the camera rate comes from the timestamps and follows a cha
     CHECK(r.rate() == 0);
 }
 
+TEST_CASE("eye scan: the camera rate follows a change after two frames") {
+    CamRate r;
+    uint64_t t = 1000000000ull;
+    auto frames = [&](int n, double fps) {
+        for (int i = 0; i < n; i++)
+            r.push(t += uint64_t(1e9 / fps));
+    };
+    for (const auto [from, to] : {std::pair{15.0, 90.0}, {90.0, 15.0}, {60.0, 72.0}, {96.0, 30.0}, {30.0, 80.0}}) {
+        frames(200, from);
+        CHECK(r.rate() == doctest::Approx(from).epsilon(0.01));
+        frames(2, to);
+        CHECK(r.rate() == doctest::Approx(to).epsilon(0.01));
+        CHECK(r.take_missed() == 0);
+    }
+    // One long gap is two missed frames, and the rate stays.
+    frames(200, 90);
+    frames(1, 30);
+    CHECK(r.take_missed() == 0);
+    frames(1, 90);
+    CHECK(r.take_missed() == 2);
+    CHECK(r.rate() == doctest::Approx(90).epsilon(0.02));
+}
+
 TEST_CASE("eye scan: pairs by timestamp") {
     StampPairer p;
     bool replaced = false;

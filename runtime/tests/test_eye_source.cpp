@@ -4,6 +4,7 @@
 #include "camera/eye/scan/scan_eye_source.h"
 #include "eye_service_sim.h"
 
+#include <cmath>
 #include <functional>
 #include <vector>
 
@@ -195,4 +196,24 @@ TEST_CASE("eye source: one bad timestamp costs one frame") {
     const json s = r.stat();
     CHECK(s["eye.bad_stamps"] == 1);
     CHECK(s["eye.stale_frames"] == 0);
+}
+
+TEST_CASE("eye source: the camera rate is known at the start and follows a change") {
+    const std::string name = service_name();
+    EyeServiceSim sim(name);
+    sim.fps = 30;
+    REQUIRE(sim.start());
+    Reader r(name);
+    REQUIRE(r.run(3, [&] { return r.src->streaming(); }));
+    CHECK(r.src->camera_fps() == doctest::Approx(30).epsilon(0.1));
+    REQUIRE(r.run_pairs(10, 3));
+    CHECK(r.src->camera_fps() == doctest::Approx(30).epsilon(0.1));
+    const uint64_t change = mono_ns();
+    sim.fps = 90;
+    CHECK(r.run(1, [&] { return std::fabs(r.src->camera_fps() - 90) < 9; }));
+    CHECK(mono_ns() - change < 400000000);
+    sim.fps = 15;
+    REQUIRE(r.run_pairs(12, 3));
+    CHECK(r.src->camera_fps() == doctest::Approx(15).epsilon(0.1));
+    CHECK(r.stat()["eye.missed_frames"] == 0);
 }

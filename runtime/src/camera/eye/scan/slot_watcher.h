@@ -10,9 +10,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <utility>
 #include <vector>
 
 namespace babble::eyescan {
@@ -119,18 +122,38 @@ private:
     std::vector<size_t> order_;
 };
 
-// One camera's frame rate from its timestamps over the last 2 s. Starts again when the frames stop for 1 s.
+// One camera's frame rate from its timestamps over the last 2 s. Starts again when the frames stop for 1 s, and when two
+// gaps in a row show another rate.
 class CamRate {
 public:
     static constexpr uint64_t kWindowNs = 2000000000ull;
 
     double push(uint64_t t) {
-        if (!recent_.empty()) {
-            if (t <= recent_.back())
-                return rate();   // A frame out of order: skip it.
-            if (t - recent_.back() > 1000000000ull)
-                recent_.clear();
+        if (recent_.empty()) {
+            recent_.push_back(t);
+            return 0;
         }
+        if (t <= recent_.back())
+            return rate();   // A frame out of order: skip it.
+        const uint64_t gap = t - recent_.back();
+        if (gap > 1000000000ull) {
+            clear();
+            recent_.push_back(t);
+            return 0;
+        }
+        const double fps = rate();
+        const double periods = double(gap) * fps * 1e-9;
+        const bool same_gap = last_gap_ && std::llabs(int64_t(gap - last_gap_)) * 10 < int64_t(last_gap_);
+        // A long gap means missed frames only if the next gap is short again, because the camera can also slow down.
+        if (!same_gap && gap < last_gap_)
+            missed_ += maybe_missed_;
+        maybe_missed_ = periods > 1.5 ? uint64_t(std::llround(periods)) - 1 : 0;
+        if (same_gap && std::fabs(periods - 1) > 0.1) {
+            while (recent_.size() > 2)
+                recent_.pop_front();
+            maybe_missed_ = 0;
+        }
+        last_gap_ = gap;
         recent_.push_back(t);
         while (t - recent_.front() > kWindowNs)
             recent_.pop_front();
@@ -144,10 +167,18 @@ public:
         return double(recent_.size() - 1) * 1e9 / double(recent_.back() - recent_.front());
     }
 
-    void clear() { recent_.clear(); }
+    // The number of frames that the timestamps show and that did not come, since the last call.
+    uint64_t take_missed() { return std::exchange(missed_, 0); }
+
+    void clear() {
+        recent_.clear();
+        last_gap_ = maybe_missed_ = 0;
+    }
 
 private:
     std::deque<uint64_t> recent_;
+    uint64_t last_gap_ = 0;   // The time between the two newest frames.
+    uint64_t maybe_missed_ = 0, missed_ = 0;
 };
 
 // Makes stereo pairs from the camera timestamps. Each side keeps its newest frame. When both sides have one and

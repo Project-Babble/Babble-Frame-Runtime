@@ -330,7 +330,6 @@ void ScanEyeSource::stream(const Ring &ring) {
     const uint64_t poll_ns = uint64_t(cfg_.value("poll_interval_us", 2500)) * 1000ull;
     const uint64_t no_pairs_ns = uint64_t(cfg_.value("no_frames_timeout_ms", 2000)) * 1000000ull;
 
-    phase_ = Phase::Streaming;
     SlotWatcher watcher;
     watcher.reset(arena_, ring.off);
     // The index words belong to the ring at the known place.
@@ -355,6 +354,21 @@ void ScanEyeSource::stream(const Ring &ring) {
     };
     auto to_mono = [&](uint64_t stamp) { return uint64_t(int64_t(stamp) + raw_to_mono_ns_); };
 
+    auto both_rates = [&] {
+        const double a = rate[0].rate(), b = rate[1].rate();
+        return a > 0 && b > 0 ? std::min(a, b) : std::max(a, b);
+    };
+    auto publish_rate = [&](double fps) {
+        if (std::lround(fps) != std::lround(camera_fps_.load()))
+            LOG.info("eye: camera rate %.1f fps (from the frame timestamps)", fps);
+        camera_fps_ = float(fps);
+        camera_rate_.set(uint64_t(std::lround(fps)));
+    };
+    // The rate that SteamVR set is good enough until the timestamps show the real one.
+    read_rate_word();
+    if (rate_word_.get())
+        camera_fps_ = float(rate_word_.get());
+
     // Looks again at the last frame of a camera: pixels that changed later show that it was taken too early.
     auto recheck = [&](int g) {
         if (last_slot[g] < 0 || (use_index && taken[g] % kRecheckFrames))
@@ -370,18 +384,15 @@ void ScanEyeSource::stream(const Ring &ring) {
         last_slot[g] = -1;
     };
 
+    phase_ = Phase::Streaming;
     while (!stop_) {
         uint64_t now = mono_ns();
         if (now >= next_second) {
             update_clock_offset();
             read_rate_word();
             client_.drain();   // Read all messages from the service so that its socket does not fill.
-            const double a = rate[0].rate(), b = rate[1].rate();
-            const double fps = a > 0 && b > 0 ? std::min(a, b) : std::max(a, b);
-            if (std::lround(fps) != std::lround(camera_fps_.load()))
-                LOG.info("eye: camera rate %.1f fps (from the frame timestamps)", fps);
-            camera_fps_ = float(fps);
-            camera_rate_.set(uint64_t(std::lround(fps)));
+            if (const double fps = both_rates(); fps > 0)
+                publish_rate(fps);
             next_second = now + 1000000000ull;
         }
         if (watcher.look(arena_, now))
@@ -424,15 +435,9 @@ void ScanEyeSource::stream(const Ring &ring) {
                 stale_frames_.add();
                 continue;
             }
-            const double side_fps = rate[g].rate();
-            if (last_stamp[g] && side_fps > 0) {
-                // A gap of more than 1.5 frame periods means frames that we did not see.
-                const double periods = double(t - last_stamp[g]) * side_fps * 1e-9;
-                if (periods > 1.5 && periods < 1e4)
-                    missed_frames_.add(uint64_t(std::llround(periods)) - 1);
-            }
             last_stamp[g] = t;
             rate[g].push(t);
+            missed_frames_.add(rate[g].take_missed());
             (g ? side_r_ : side_l_).tick();
             pend[g].swap(tmp);
             pend_arrival[g] = now;
@@ -442,8 +447,7 @@ void ScanEyeSource::stream(const Ring &ring) {
                 half_pairs_.add();
 
             // A pair is two timestamps within half a frame period.
-            const double a = rate[0].rate(), b = rate[1].rate();
-            const double fps = a > 0 && b > 0 ? std::min(a, b) : std::max(a, b);
+            const double fps = both_rates();
             const uint64_t tol = fps > 0 ? uint64_t(0.5e9 / fps) : 16000000ull;
             int dropped = -1;
             const auto m = pairer.match(tol, &dropped);
@@ -456,6 +460,8 @@ void ScanEyeSource::stream(const Ring &ring) {
             last_pair = now;
             frames_.tick();
             got_pair_ = true;
+            if (fps > 0 && std::fabs(fps - camera_fps_) > 0.05 * camera_fps_)
+                publish_rate(fps);
             IFrameTap *tap = tap_.load(std::memory_order_relaxed);
             const bool want_tap = tap && tap->tap_wanted();
             const bool forward = pair_count++ % divisor_.load(std::memory_order_relaxed) == 0;
