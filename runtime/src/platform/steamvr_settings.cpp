@@ -44,12 +44,13 @@ std::vector<SteamVrSettingsBridge::Entry> SteamVrSettingsBridge::entries_from_co
     std::vector<Entry> out;
     const json sc = cfg.value("steamvr_settings", json::object());
     for (const json &v : sc.value("values", json::array())) {
-        Entry e{v.value("key", ""), v.value("id", "")};
+        Entry e;
         json::json_pointer ptr;
         try {
+            e = {v.value("key", ""), v.value("id", "")};
             ptr = json::json_pointer(e.id);
         } catch (const json::exception &) {
-            LOG.warn("steamvr settings: ignoring '%s' with a bad id '%s'", e.key.c_str(), e.id.c_str());
+            LOG.warn("steamvr settings: ignoring the bad entry %s", v.dump().c_str());
             continue;
         }
         const auto type = cfg.contains(ptr) ? type_of(cfg[ptr]) : std::nullopt;

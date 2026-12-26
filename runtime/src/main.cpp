@@ -237,10 +237,27 @@ void open_log_file(const json &c, bool supervised) {
         LOG.warn("cannot write %s: %s; logging to stderr only", path.c_str(), strerror(errno));
 }
 
+// Returns the rows of the dashboard settings, and logs and leaves out each row with a value of the wrong type.
+std::vector<json> dashboard_rows(const json &cfg) {
+    std::vector<json> out;
+    for (const json &row : section(cfg, "dashboard").value("settings", json::array())) {
+        try {
+            for (const char *key : {"id", "label", "hint", "unit", "page"})
+                (void)row.value(key, "");
+            (void)row.value("persist", true);
+            (void)row.value("labels", std::vector<std::string>{});
+            out.push_back(row);
+        } catch (const json::exception &) {
+            LOG.warn("dashboard: ignoring the bad setting %s", row.dump().c_str());
+        }
+    }
+    return out;
+}
+
 // Returns the settings with "persist": false, which the runtime never writes to settings.json.
 std::set<std::string> unsaved_settings(const json &cfg) {
     std::set<std::string> out;
-    for (const json &row : section(cfg, "dashboard").value("settings", json::array()))
+    for (const json &row : dashboard_rows(cfg))
         if (!row.value("persist", true))
             out.insert(row.value("id", ""));
     return out;
@@ -248,7 +265,7 @@ std::set<std::string> unsaved_settings(const json &cfg) {
 
 std::vector<ui::Choice> dashboard_choices(const json &cfg) {
     std::vector<ui::Choice> out;
-    for (const json &row : section(cfg, "dashboard").value("settings", json::array())) {
+    for (const json &row : dashboard_rows(cfg)) {
         ui::Choice c;
         c.id = row.value("id", "");
         json::json_pointer ptr;
@@ -329,6 +346,18 @@ std::string module_option_error(const json &opt, const json &value) {
 // Only settings below these paths can change while the runtime runs.
 constexpr const char *kLivePrefixes[] = {"/sources/", "/pipelines/", "/sinks/", "/outputs/",
                                          "/mouth_source", "/pc_address", "/dashboard/enabled"};
+
+// Makes a module, and logs and leaves it out if its config has a value that it cannot use.
+template <typename Make>
+auto make_module(const char *kind, const std::string &name, StatsRegistry &stats, Make make) -> decltype(make()) {
+    try {
+        return make();
+    } catch (const std::exception &e) {
+        LOG.error("%s %s: not started because of its config: %s", kind, name.c_str(), e.what());
+        stats.remove_prefix(name + ".");   // The module can end after it added its values.
+        return nullptr;
+    }
+}
 
 int add_epoll(int ep, int fd) {
     epoll_event ev{};
@@ -438,7 +467,8 @@ int main(int argc, char **argv) {
             LOG.info("sink %s: not part of this build; ignoring its saved settings", it.key().c_str());
             continue;
         }
-        auto sink = make_sink(sink_config(it.key()), sink_deps(it.key()));
+        auto sink = make_module("sink", it.key(), stats,
+                                [&] { return make_sink(sink_config(it.key()), sink_deps(it.key())); });
         if (!sink)
             continue;
         if (sink->wants_frames())
@@ -460,10 +490,12 @@ int main(int argc, char **argv) {
             LOG.info("pipeline %s: disabled", it.key().c_str());
             continue;
         }
-        auto p = make_pipeline(it.value(),
-                               PipelineDeps{it.key(), threads, slot_of, state, stats, frame_taps, models_dir, &steamvr,
-                                            &eye_server});
-        if (p && p->init())
+        auto p = make_module("pipeline", it.key(), stats, [&] {
+            auto made = make_pipeline(it.value(), PipelineDeps{it.key(), threads, slot_of, state, stats, frame_taps,
+                                                               models_dir, &steamvr, &eye_server});
+            return made && made->init() ? std::move(made) : nullptr;
+        });
+        if (p)
             pipelines.push_back(std::move(p));
         else
             LOG.error("pipeline %s: not started", it.key().c_str());
@@ -485,8 +517,10 @@ int main(int argc, char **argv) {
             LOG.info("source %s: not part of this build; ignoring its saved settings", it.key().c_str());
             continue;
         }
-        auto src = make_tracking_source(it.value(),
-                                        SourceDeps{it.key(), threads, *slots[it.key()], stats, arbiter.ptr(), &steamvr});
+        auto src = make_module("source", it.key(), stats, [&] {
+            return make_tracking_source(it.value(), SourceDeps{it.key(), threads, *slots[it.key()], stats, arbiter.ptr(),
+                                                               &steamvr});
+        });
         if (src)
             sources.push_back({it.key(), std::move(src)});
     }

@@ -212,6 +212,8 @@ TEST_CASE("the SteamVR Settings section maps to live runtime settings") {
     // The loader drops an id that is not a bool, number or string setting and does not mirror it.
     json cfg = *d;
     cfg["steamvr_settings"]["values"].push_back({{"key", "bogus"}, {"id", "/sources/eye/ctrl_base_candidates"}});
+    cfg["steamvr_settings"]["values"].push_back(5);
+    cfg["steamvr_settings"]["values"].push_back({{"key", 5}, {"id", "/pc_address"}});
     CHECK(SteamVrSettingsBridge::entries_from_config(cfg).size() == want.size());
 }
 
