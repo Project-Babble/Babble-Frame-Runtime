@@ -1,5 +1,6 @@
 #include "core/threading.h"
 
+#include "core/crash.h"
 #include "core/log.h"
 
 #include <cerrno>
@@ -65,6 +66,7 @@ void apply_thread_spec(const ThreadSpec &spec) {
 std::thread start_thread(ThreadSpec spec, std::function<void()> fn) {
     return std::thread([spec = std::move(spec), fn = std::move(fn)] {
         apply_thread_spec(spec);
+        crash::use_alt_stack();
         fn();
     });
 }

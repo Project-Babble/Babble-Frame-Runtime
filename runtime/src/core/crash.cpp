@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <memory>
 #include <typeinfo>
 
 #include <execinfo.h>
@@ -65,19 +66,33 @@ void on_terminate() {
     std::abort();   // The on_fatal handler writes the backtrace for SIGABRT.
 }
 
+// Owns the signal stack of one thread and turns it off before the memory is freed.
+struct AltStack {
+    static constexpr size_t kSize = 64 * 1024;
+    std::unique_ptr<char[]> mem{new char[kSize]};
+    AltStack() {
+        stack_t ss{};
+        ss.ss_sp = mem.get();
+        ss.ss_size = kSize;
+        sigaltstack(&ss, nullptr);
+    }
+    ~AltStack() {
+        stack_t ss{};
+        ss.ss_flags = SS_DISABLE;
+        sigaltstack(&ss, nullptr);
+    }
+};
+
 }
+
+void use_alt_stack() { thread_local AltStack stack; }
 
 void install() {
     // Call backtrace() now because it loads libgcc on first use, which is not safe in a handler.
     void *warm[1];
     backtrace(warm, 1);
 
-    // Use a separate stack so that the handler can report a stack overflow.
-    static char alt[64 * 1024];
-    stack_t ss{};
-    ss.ss_sp = alt;
-    ss.ss_size = sizeof(alt);
-    sigaltstack(&ss, nullptr);
+    use_alt_stack();
 
     struct sigaction sa{};
     sa.sa_handler = on_fatal;

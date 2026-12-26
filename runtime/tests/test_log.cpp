@@ -4,9 +4,11 @@
 #include "core/clock.h"
 #include "core/crash.h"
 #include "core/log.h"
+#include "core/threading.h"
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <string>
 
@@ -44,6 +46,33 @@ struct TempLog {
         std::filesystem::remove_all(dir);
     }
 };
+
+// Runs fn on a started thread of a child process that has the crash handler, and returns the log of the child.
+std::string crash_log_of_thread(const std::function<void()> &fn, int *status) {
+    const auto dir = std::filesystem::temp_directory_path() / ("babble_thread_crash_" + std::to_string(getpid()));
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const pid_t child = fork();
+    REQUIRE(child >= 0);
+    if (child == 0) {
+        babble::crash::install();
+        log::open_file(dir / "crash.log");
+        log::mirror_stderr(false);
+        start_thread({"t-worker", {}, 0}, fn).join();
+        _exit(0);
+    }
+    REQUIRE(waitpid(child, status, 0) == child);
+    const std::string text = slurp(dir / "crash.log");
+    std::filesystem::remove_all(dir);
+    return text;
+}
+
+// Uses more stack at each level, and depth never becomes 0 in a test.
+int fill_stack(int depth) {
+    volatile char block[4096];
+    block[depth % 4096] = 1;
+    return depth == 0 ? block[0] : fill_stack(depth + 1) + block[depth % 4096];
+}
 
 }
 
@@ -142,4 +171,12 @@ TEST_CASE("a crash writes the signal and a backtrace to the log, then dies as us
     CHECK(text.find("FATAL: signal 11 (SIGSEGV)") != std::string::npos);
     CHECK(text.find("end of backtrace") != std::string::npos);
     std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("a stack overflow in a worker thread writes a crash report") {
+    int status = 0;
+    const std::string text = crash_log_of_thread([] { fill_stack(1); }, &status);
+    CHECK(WIFSIGNALED(status));
+    CHECK(text.find("FATAL: signal 11 (SIGSEGV) in thread t-worker") != std::string::npos);
+    CHECK(text.find("end of backtrace") != std::string::npos);
 }
