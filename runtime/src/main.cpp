@@ -856,9 +856,6 @@ int main(int argc, char **argv) {
             // Send our value back because SteamVR already shows the rejected value.
             if (origin == Origin::SteamVr && cfg.contains(ptr))
                 steamvr_settings.push(id, cfg[ptr]);
-            // The dashboard also shows the rejected position of a switch.
-            if (origin == Origin::Dashboard && cfg.contains(ptr) && cfg[ptr].is_boolean())
-                dashboard->set_choice(id, cfg[ptr].get<bool>());
             return;
         }
         cfg[ptr] = value;
