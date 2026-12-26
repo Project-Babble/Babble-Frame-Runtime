@@ -299,6 +299,39 @@ TEST_CASE("eye scan: the known place is not taken with wrong headers") {
     CHECK(known_place_in(s.buf, s.sim).why == "two slots have the same timestamp");
 }
 
+TEST_CASE("eye scan: the known place is not taken when a timestamp goes back between two looks") {
+    // Both cameras still make frames, and all timestamps stay recent and different.
+    struct Rewind : ScanClock {
+        RunningSim s;
+        int waits = 0;
+        uint64_t stamp(size_t slot) {
+            uint64_t t = 0;
+            memcpy(&t, &s.buf[header_at(slot)], 8);
+            return t;
+        }
+        double now() override { return s.sim.now(); }
+        void wait() override {
+            s.sim.wait();
+            if (++waits > 1)
+                return;
+            // The newest slot can be newer than at the first look, so change an older one.
+            size_t newest = 0;
+            for (size_t k = 1; k < kSlotsPerCamera; k++)
+                if (stamp(k) > stamp(newest))
+                    newest = k;
+            const size_t slot = (newest + kSlotsPerCamera - 2) % kSlotsPerCamera;
+            const uint64_t t = stamp(slot) - 1000;
+            memcpy(&s.buf[header_at(slot)], &t, 8);
+        }
+    } clock;
+    const DmaArena arena(clock.s.buf.data(), clock.s.buf.size());
+    Ring ring;
+    std::string why;
+    CHECK_FALSE(check_known_ring(arena, header_at(0), header_at(4), kExpectedPitch, clock, &why, &ring));
+    CHECK(why == "a timestamp went back");
+    CHECK(clock.waits == 1);
+}
+
 TEST_CASE("eye scan: the known place is not taken when the frames start at another place") {
     // The timestamps are right, but pixels are in the row padding, so the search must find the exact start.
     RunningSim s(90.0, 8, 3);
