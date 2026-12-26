@@ -24,7 +24,7 @@ constexpr uint64_t kLostNs = 2000000000ull;   // No slot changed for this long: 
 constexpr uint64_t kIndexWaitNs = 4000000ull;  // A frame that the index word does not reach in this time is taken.
 constexpr int kIndexMisses = 3;                // After this many such frames in a row, the index word is not used.
 constexpr uint32_t kProveFrames = 32;          // After this many good frames in a row, the index word alone shows a complete frame.
-constexpr uint64_t kMaxQuietNs = 3000000ull;   // The longest time that a frame must stay the same without the index.
+constexpr uint64_t kMaxQuietNs = 3000000ull;   // The longest time that a frame must stay the same before the copy.
 constexpr uint64_t kQuietDecayNs = 60000000000ull;   // That time becomes half after this time without a torn frame.
 
 }
@@ -510,7 +510,8 @@ void ScanEyeSource::stream(const Ring &ring) {
                     wait[g] = true;
                     continue;
                 }
-                bool sure = use_index && !late && proven[g] >= kProveFrames && slot_is_safe(k);
+                const bool safe = !use_index || late || slot_is_safe(k);   // After a stall the writer can be in this slot again.
+                bool sure = use_index && !late && safe && proven[g] >= kProveFrames;
                 if (sure) {
                     recheck(g);
                     sure = use_index;   // The last frame can show that the index word is wrong.
@@ -519,7 +520,7 @@ void ScanEyeSource::stream(const Ring &ring) {
                     wait[g] = true;
                     continue;
                 }
-                if (!sure && !watcher.ready(arena_, k, now, quiet_ns)) {
+                if (!sure && !watcher.ready(arena_, k, now, safe ? quiet_ns : kMaxQuietNs)) {
                     wait[g] = true;
                     recheck(g);
                     continue;

@@ -200,6 +200,31 @@ TEST_CASE("eye source: an index word that becomes wrong later is found with the 
     CHECK(r.torn <= torn + 1);
 }
 
+TEST_CASE("eye source: a long stall of the reader gives no torn frames") {
+    // The tap runs on the reader thread, so its sleep stalls the reader until the writer uses the oldest slot again.
+    struct Tap : IFrameTap {
+        bool tap_wanted() const override { return true; }
+        void tap_frames(const std::string &, const StereoFrame &f) override {
+            torn += (EyeServiceSim::tag(*f.left) < 0) + (EyeServiceSim::tag(*f.right) < 0);
+            if (++count > 50 && count % 12 == 0)
+                sleep_ns(80000000ull + stalls++ % 8 * 500000ull);
+        }
+        std::atomic<size_t> count{0}, torn{0}, stalls{0};
+    } tap;
+    const std::string name = service_name();
+    EyeServiceSim sim(name);
+    sim.fps = 60;
+    sim.order = EyeServiceSim::Order::HeaderLast;
+    sim.pause_us = 1500;
+    REQUIRE(sim.start());
+    Reader r(name);
+    r.src->set_frame_tap(&tap);
+    REQUIRE(r.run(20, [&] { return tap.stalls >= 24; }));
+    CHECK(tap.torn.load() == 0);
+    CHECK(r.stat()["eye.torn_frames"] == 0);
+    r.src->shutdown();
+}
+
 TEST_CASE("eye source: one bad timestamp costs one frame") {
     const std::string name = service_name();
     EyeServiceSim sim(name);
