@@ -319,14 +319,20 @@ bool FrameAssembler::push(const uint8_t *payload, size_t size) {
     return completed;
 }
 
-bool looks_like_jpeg(const uint8_t *data, size_t size) {
-    return size >= 4 && data[0] == 0xff && data[1] == 0xd8 && data[size - 2] == 0xff && data[size - 1] == 0xd9;
+size_t jpeg_size(const uint8_t *data, size_t size) {
+    if (size < 4 || data[0] != 0xff || data[1] != 0xd8)
+        return 0;
+    while (size >= 4 && (data[size - 2] != 0xff || data[size - 1] != 0xd9))
+        size--;
+    return size >= 4 ? size : 0;
 }
 
 bool to_gray(FormatKind kind, const uint8_t *data, size_t size, uint16_t width, uint16_t height, uint8_t *out,
              size_t capacity, int *out_width, int *out_height) {
-    if (kind == FormatKind::Mjpeg)
-        return looks_like_jpeg(data, size) && jpeg::decode_gray(data, size, out, capacity, out_width, out_height);
+    if (kind == FormatKind::Mjpeg) {
+        size = jpeg_size(data, size);   // Some cameras add padding after the end of the JPEG.
+        return size && jpeg::decode_gray(data, size, out, capacity, out_width, out_height);
+    }
     const size_t px = size_t(width) * height;
     if (!px || px > capacity)
         return false;

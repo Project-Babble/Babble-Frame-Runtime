@@ -295,7 +295,7 @@ TEST_CASE("UVC frames are rebuilt from payloads: EOF, FID toggles, errors, size 
 
 TEST_CASE("a Babble tracker frame decodes to 240x240 grayscale") {
     const auto jpg = read_file("babble_tracker_frame.jpg");
-    REQUIRE(uvc::looks_like_jpeg(jpg.data(), jpg.size()));
+    REQUIRE(uvc::jpeg_size(jpg.data(), jpg.size()) == jpg.size());
     std::vector<uint8_t> px(240 * 240);
     int w = 0, h = 0;
     REQUIRE(jpeg::decode_gray(jpg.data(), jpg.size(), px.data(), px.size(), &w, &h));
@@ -306,6 +306,21 @@ TEST_CASE("a Babble tracker frame decodes to 240x240 grayscale") {
     // The decoder refuses a buffer that is too small and does not overrun it.
     CHECK_FALSE(jpeg::decode_gray(jpg.data(), jpg.size(), px.data(), 100, &w, &h));
     CHECK_FALSE(jpeg::decode_gray(jpg.data(), 10, px.data(), px.size(), &w, &h));
+}
+
+TEST_CASE("a JPEG with padding after its end decodes, and one without an end does not") {
+    auto jpg = read_file("babble_tracker_frame.jpg");
+    const size_t size = jpg.size();
+    std::vector<uint8_t> px(240 * 240), padded(240 * 240);
+    int w = 0, h = 0;
+    REQUIRE(uvc::to_gray(uvc::FormatKind::Mjpeg, jpg.data(), size, 240, 240, px.data(), px.size(), &w, &h));
+    jpg.resize(size + 1000, 0);
+    CHECK(uvc::jpeg_size(jpg.data(), jpg.size()) == size);
+    REQUIRE(uvc::to_gray(uvc::FormatKind::Mjpeg, jpg.data(), jpg.size(), 240, 240, padded.data(), padded.size(), &w, &h));
+    CHECK(padded == px);
+    CHECK_FALSE(uvc::to_gray(uvc::FormatKind::Mjpeg, jpg.data(), size / 2, 240, 240, px.data(), px.size(), &w, &h));
+    const std::vector<uint8_t> short_one{0xff, 0xd8, 0xff};
+    CHECK(uvc::jpeg_size(short_one.data(), short_one.size()) == 0);
 }
 
 TEST_CASE("the mono face model (fp16) matches ONNX Runtime on a tracker frame") {

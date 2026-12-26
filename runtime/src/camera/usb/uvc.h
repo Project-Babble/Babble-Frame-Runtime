@@ -114,8 +114,8 @@ private:
     uint64_t dropped_ = 0;
 };
 
-// Returns true if the data starts with SOI (FF D8) and ends with EOI (FF D9).
-bool looks_like_jpeg(const uint8_t *data, size_t size);
+// Returns the size of a JPEG from SOI (FF D8) through its last EOI (FF D9) without padding, or 0 if one is missing.
+size_t jpeg_size(const uint8_t *data, size_t size);
 
 // Converts one frame to 8-bit grayscale in out, and sets the size of the image. An uncompressed frame must have the
 // exact size of a width x height frame. Returns false if the frame does not decode or does not fit in capacity.
