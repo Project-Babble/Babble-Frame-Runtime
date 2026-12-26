@@ -148,3 +148,36 @@ TEST_CASE("eye source: does not stream before it found the ring") {
     CHECK(r.run_pairs(1, 3));
     CHECK(r.src->streaming());
 }
+
+TEST_CASE("eye source: a pause in the middle of a frame gives no torn frames") {
+    for (const auto order : {EyeServiceSim::Order::HeaderFirst, EyeServiceSim::Order::HeaderLast}) {
+        const std::string name = service_name();
+        EyeServiceSim sim(name);
+        sim.order = order;
+        sim.pause_us = 1500;
+        sim.pause_every = 2;
+        REQUIRE(sim.start());
+        Reader r(name);
+        REQUIRE(r.run_pairs(60, 5));
+        CHECK(r.torn == 0);
+        CHECK(r.crossed == 0);
+        CHECK(r.stat()["eye.torn_frames"] == 0);
+    }
+}
+
+TEST_CASE("eye source: an index word that is wrong does not stop the frames") {
+    for (const auto index : {EyeServiceSim::Index::BeforeFrame, EyeServiceSim::Index::None}) {
+        const std::string name = service_name();
+        EyeServiceSim sim(name);
+        sim.index = index;
+        sim.pause_us = 1500;
+        REQUIRE(sim.start());
+        Reader r(name);
+        // The first torn frames make the reader wait longer.
+        REQUIRE(r.run_pairs(40, 5));
+        CHECK(r.stat()["eye.torn_frames"] > 0);
+        const size_t torn = r.torn;
+        REQUIRE(r.run_pairs(40, 5));
+        CHECK(r.torn <= torn + 1);
+    }
+}

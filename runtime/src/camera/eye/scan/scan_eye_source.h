@@ -64,6 +64,7 @@ private:
     void stream(const eyescan::Ring &ring);
     void update_clock_offset();
     void read_rate_word();
+    bool index_reached(const eyescan::SlotWatcher &watcher, size_t k) const;
     bool make_frame(int side, const uint8_t *slot, uint64_t capture_ns, uint64_t arrival_ns, uint32_t seq,
                     FramePtr *out);
 
@@ -100,7 +101,7 @@ private:
     std::string last_error_;
 
     RateStat frames_, processed_, side_l_, side_r_;
-    Counter restarts_, pool_exhausted_, half_pairs_, torn_copies_, missed_frames_, stale_frames_, bad_stamps_;
+    Counter restarts_, pool_exhausted_, half_pairs_, torn_copies_, torn_frames_, missed_frames_, stale_frames_, bad_stamps_;
     Counter searches_, camera_rate_, rate_word_;
     LatencyStat copy_time_, stamp_age_, pair_skew_;
 };

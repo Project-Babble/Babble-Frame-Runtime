@@ -20,6 +20,10 @@ namespace {
 
 constexpr uint32_t kMaxDivisor = 3;
 constexpr uint64_t kLostNs = 2000000000ull;   // No slot changed for this long: the frames stopped.
+constexpr uint64_t kIndexWaitNs = 4000000ull;  // A frame that the index word does not reach in this time is taken.
+constexpr int kIndexMisses = 3;                // After this many such frames in a row, the index word is not used.
+constexpr uint32_t kRecheckFrames = 16;        // With the index word, one of this many frames is checked again later.
+constexpr uint64_t kMaxQuietNs = 3000000ull;   // The longest time that a frame must stay the same without the index.
 
 }
 
@@ -69,6 +73,7 @@ ScanEyeSource::ScanEyeSource(const nlohmann::json &cfg, SourceDeps deps)
     stats_.add(name_ + ".pool_exhausted", &pool_exhausted_);
     stats_.add(name_ + ".half_pairs", &half_pairs_);
     stats_.add(name_ + ".torn_copies", &torn_copies_);
+    stats_.add(name_ + ".torn_frames", &torn_frames_);
     stats_.add(name_ + ".missed_frames", &missed_frames_);
     stats_.add(name_ + ".stale_frames", &stale_frames_);
     stats_.add(name_ + ".bad_stamps", &bad_stamps_);
@@ -192,6 +197,14 @@ void ScanEyeSource::read_rate_word() {
     if (r != rate_word_.get())
         LOG.info("eye: rate word %.0f fps (set by SteamVR)", fps);
     rate_word_.set(r);
+}
+
+// True when the index word shows slot k or a newer slot of the same camera, so the writer finished slot k.
+bool ScanEyeSource::index_reached(const SlotWatcher &watcher, size_t k) const {
+    const size_t side = k / kSlotsPerCamera;
+    invalidate(client_.ctrl() + layout_->ctrl_base + (side ? layout_->idx_r : layout_->idx_l), 4);
+    const uint32_t i = client_.read_index(*layout_, side != 0);
+    return i < kSlotsPerCamera && watcher.stamp(side * kSlotsPerCamera + i) >= watcher.stamp(k);
 }
 
 bool ScanEyeSource::make_frame(int side, const uint8_t *slot, uint64_t capture_ns, uint64_t arrival_ns, uint32_t seq,
@@ -320,6 +333,14 @@ void ScanEyeSource::stream(const Ring &ring) {
     phase_ = Phase::Streaming;
     SlotWatcher watcher;
     watcher.reset(arena_, ring.off);
+    // The index words belong to the ring at the known place.
+    bool use_index = layout_ && ring.off.size() == 2 * kSlotsPerCamera &&
+                     ring.off[0] == size_t(layout_->ctrl_base) + layout_->ring_l + kHeaderBytes &&
+                     ring.off[kSlotsPerCamera] == size_t(layout_->ctrl_base) + layout_->ring_r + kHeaderBytes;
+    int index_misses = 0;
+    uint64_t quiet_ns = 0;          // A frame must stay the same for this time and at least one poll.
+    int last_slot[2] = {-1, -1};    // The last slot that was taken.
+    uint32_t taken[2] = {0, 0};
     std::vector<uint8_t> tmp(copy_len_), pend[2] = {std::vector<uint8_t>(copy_len_), std::vector<uint8_t>(copy_len_)};
     uint64_t pend_arrival[2] = {0, 0};
     uint64_t last_stamp[2] = {0, 0};
@@ -335,6 +356,21 @@ void ScanEyeSource::stream(const Ring &ring) {
             return fallback;
         }
         return uint64_t(int64_t(stamp) + raw_to_mono_ns_);
+    };
+
+    // Looks again at the last frame of a camera: pixels that changed later show that it was taken too early.
+    auto recheck = [&](int g) {
+        if (last_slot[g] < 0 || (use_index && taken[g] % kRecheckFrames))
+            return;
+        if (watcher.changed_later(arena_, size_t(last_slot[g]))) {
+            torn_frames_.add();
+            if (use_index)
+                LOG.warn("eye: the index word moved before a frame was complete, so it is not used");
+            use_index = false;
+            quiet_ns = std::min(std::max(quiet_ns * 2, poll_ns), kMaxQuietNs);
+            LOG.info("eye: a frame changed after it was read; waiting %llu us now", (unsigned long long)(quiet_ns / 1000));
+        }
+        last_slot[g] = -1;
     };
 
     while (!stop_) {
@@ -356,8 +392,16 @@ void ScanEyeSource::stream(const Ring &ring) {
         bool wait[2] = {false, false};   // An older frame of this camera is not complete yet.
         for (size_t k : watcher.changed()) {
             const int g = ring.group[k];
-            if (wait[g] || !watcher.ready(arena_, k, now, 0)) {
+            if (wait[g])
+                continue;
+            const bool late = use_index && !index_reached(watcher, k);
+            if (late && now - watcher.changed_ns(k) < kIndexWaitNs) {
                 wait[g] = true;
+                continue;
+            }
+            if (!watcher.ready(arena_, k, now, quiet_ns)) {
+                wait[g] = true;
+                recheck(g);
                 continue;
             }
             const uint64_t t = watcher.stamp(k);
@@ -366,6 +410,13 @@ void ScanEyeSource::stream(const Ring &ring) {
                 torn_copies_.add();
                 wait[g] = true;
                 continue;
+            }
+            last_slot[g] = int(k);
+            taken[g]++;
+            index_misses = late ? index_misses + 1 : 0;
+            if (index_misses == kIndexMisses) {
+                LOG.warn("eye: the index word does not follow the frames, so it is not used");
+                use_index = false;
             }
             if (t <= last_stamp[g]) {
                 stale_frames_.add();

@@ -49,6 +49,8 @@ public:
 
     // Returns the camera frame rate in fps that SteamVR's eye service set, or 0 if it is not valid.
     float read_fps(const Layout &layout) const;
+    // The slot of the newest complete frame of a camera, or kNotReady. Never write this word or the lock words.
+    uint32_t read_index(const Layout &layout, bool right) const;
 
     const uint8_t *ctrl() const { return ctrl_; }
     const uint8_t *data() const { return data_; }

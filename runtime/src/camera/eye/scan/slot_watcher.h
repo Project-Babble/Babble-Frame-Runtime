@@ -90,6 +90,11 @@ public:
         return true;
     }
 
+    // True when the pixels of a confirmed slot changed later under the same header, so its copy was not complete.
+    bool changed_later(const DmaArena &arena, size_t k) const {
+        return !slots_[k].changed_ns && arena.fingerprint(off_[k] + kHeaderBytes, kFrameBytes) != slots_[k].fp;
+    }
+
     void done(size_t k) {
         slots_[k].changed_ns = 0;
         slots_[k].have_fp = false;

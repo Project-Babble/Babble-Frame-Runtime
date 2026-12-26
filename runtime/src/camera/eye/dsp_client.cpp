@@ -208,6 +208,10 @@ std::optional<DspClient::Layout> DspClient::probe(std::span<const uint32_t> cand
 
 uint32_t DspClient::load32(uint32_t off) const { return read_u32(ctrl_, off); }
 
+uint32_t DspClient::read_index(const Layout &l, bool right) const {
+    return ctrl_ ? load32(l.ctrl_base + (right ? l.idx_r : l.idx_l)) : kNotReady;
+}
+
 float DspClient::read_fps(const Layout &l) const {
     if (!ctrl_)
         return 0;
