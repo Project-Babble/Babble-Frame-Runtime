@@ -50,7 +50,7 @@ public:
         for (size_t k = 0; k < slots_.size(); k++) {
             if (memcmp(&look_[k * kHeaderBytes], &headers_[k * kHeaderBytes], kHeaderBytes) == 0)
                 continue;
-            slots_[k].have_fp = false;
+            slots_[k].have_fp = slots_[k].copied = false;
             if (!slots_[k].changed_ns)
                 slots_[k].changed_ns = now_ns;
         }
@@ -90,12 +90,13 @@ public:
         if (slots_[k].fp != before || memcmp(header.data(), &headers_[k * kHeaderBytes], kHeaderBytes) != 0)
             return false;
         done(k);
+        slots_[k].copied = true;
         return true;
     }
 
     // True when the pixels of a confirmed slot changed later under the same header, so its copy was not complete.
     bool changed_later(const DmaArena &arena, size_t k) const {
-        return !slots_[k].changed_ns && arena.fingerprint(off_[k] + kHeaderBytes, kFrameBytes) != slots_[k].fp;
+        return slots_[k].copied && arena.fingerprint(off_[k] + kHeaderBytes, kFrameBytes) != slots_[k].fp;
     }
 
     void done(size_t k) {
@@ -107,6 +108,7 @@ private:
     struct Slot {
         uint64_t changed_ns = 0;   // When the header change was seen, or 0 without a new frame.
         bool have_fp = false;
+        bool copied = false;       // confirm() was true for the current header, so fp belongs to it.
         uint64_t fp = 0, fp_ns = 0;
     };
 

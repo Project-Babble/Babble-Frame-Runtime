@@ -25,6 +25,7 @@ constexpr uint64_t kIndexWaitNs = 4000000ull;  // A frame that the index word do
 constexpr int kIndexMisses = 3;                // After this many such frames in a row, the index word is not used.
 constexpr uint32_t kRecheckFrames = 16;        // With the index word, one of this many frames is checked again later.
 constexpr uint64_t kMaxQuietNs = 3000000ull;   // The longest time that a frame must stay the same without the index.
+constexpr uint64_t kQuietDecayNs = 60000000000ull;   // That time becomes half after this time without a torn frame.
 
 }
 
@@ -378,6 +379,7 @@ void ScanEyeSource::stream(const Ring &ring) {
                      ring.off[kSlotsPerCamera] == size_t(layout_->ctrl_base) + layout_->ring_r + kHeaderBytes;
     int index_misses = 0;
     uint64_t quiet_ns = 0;          // A frame must stay the same for this time and at least one poll.
+    uint64_t quiet_since = 0;       // When quiet_ns changed.
     int last_slot[2] = {-1, -1};    // The last slot that was taken.
     uint32_t taken[2] = {0, 0};
     std::shared_ptr<Frame> pend[2];   // The newest frame of each side, or null when no one wants its pixels.
@@ -420,6 +422,7 @@ void ScanEyeSource::stream(const Ring &ring) {
                 LOG.warn("eye: the index word moved before a frame was complete, so it is not used");
             use_index = false;
             quiet_ns = std::min(std::max(quiet_ns * 2, poll_ns), kMaxQuietNs);
+            quiet_since = mono_ns();
             LOG.info("eye: a frame changed after it was read; waiting %llu us now", (unsigned long long)(quiet_ns / 1000));
         }
         last_slot[g] = -1;
@@ -434,6 +437,10 @@ void ScanEyeSource::stream(const Ring &ring) {
             client_.drain();   // Read all messages from the service so that its socket does not fill.
             if (const double fps = both_rates(); fps > 0)
                 publish_rate(fps);
+            if (quiet_ns && now - quiet_since > kQuietDecayNs) {
+                quiet_ns = quiet_ns > poll_ns ? quiet_ns / 2 : 0;
+                quiet_since = now;
+            }
             next_second = now + 1000000000ull;
         }
         if (watcher.look(arena_, now)) {

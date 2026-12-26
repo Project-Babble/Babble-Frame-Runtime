@@ -448,6 +448,29 @@ TEST_CASE("eye scan: the slot watcher accepts a frame only when it is stable") {
     CHECK(w.changed() == std::vector<size_t>{0});
 }
 
+TEST_CASE("eye scan: only a frame that was read can show a late change") {
+    std::vector<uint8_t> buf(4u << 20, 0);
+    const std::vector<size_t> off = {0x1000 + kHeaderBytes};
+    DmaArena arena(buf.data(), buf.size());
+    SlotWatcher w;
+    w.reset(arena, off);
+    auto frame = [&](uint64_t t) {
+        memcpy(&buf[off[0] - kHeaderBytes], &t, 8);
+        memset(&buf[off[0]], int(t), kFrameBytes);
+        REQUIRE(w.look(arena, t * 1000));
+    };
+    frame(1);
+    CHECK_FALSE(w.ready(arena, 0, 1000, 0));
+    CHECK(w.confirm(arena, 0, 1000));
+    CHECK_FALSE(w.changed_later(arena, 0));
+    memset(&buf[off[0]], 9, kFrameBytes);
+    CHECK(w.changed_later(arena, 0));
+    // A new frame that no one wants goes over the one that was read.
+    frame(2);
+    w.done(0);
+    CHECK_FALSE(w.changed_later(arena, 0));
+}
+
 TEST_CASE("eye scan: the camera rate comes from the timestamps and follows a change") {
     CamRate r;
     uint64_t t = 1000000000ull;
