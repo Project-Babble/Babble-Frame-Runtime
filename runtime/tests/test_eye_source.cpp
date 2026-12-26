@@ -124,6 +124,7 @@ TEST_CASE("eye source: a service that does not answer does not block the main th
         for (Reader &x : r) {
             x.src->tick(mono_ns());
             CHECK(x.src->activity() == SourceActivity::Starting);
+            CHECK_FALSE(x.src->streaming());
         }
         sleep_ns(100000000);
         for (Reader &x : r)
@@ -131,4 +132,19 @@ TEST_CASE("eye source: a service that does not answer does not block the main th
         CHECK(mono_ns() - t0 < 600000000);
     }
     ::close(fd);
+}
+
+TEST_CASE("eye source: does not stream before it found the ring") {
+    const std::string name = service_name();
+    EyeServiceSim sim(name);
+    sim.running[0] = sim.running[1] = false;
+    REQUIRE(sim.start());
+    Reader r(name);
+    r.run(0.4, [] { return false; });
+    CHECK(std::string(r.src->state_name()) == "Searching");
+    CHECK_FALSE(r.src->streaming());
+    CHECK(r.src->activity() == SourceActivity::Starting);
+    sim.running[0] = sim.running[1] = true;
+    CHECK(r.run_pairs(1, 3));
+    CHECK(r.src->streaming());
 }

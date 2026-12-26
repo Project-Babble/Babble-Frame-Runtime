@@ -43,7 +43,7 @@ public:
     double camera_fps() const override { return camera_fps_.load(std::memory_order_relaxed); }
     bool tracking() const override { return tracking_; }
 
-    bool streaming() const override { return state_ == State::Running; }
+    bool streaming() const override { return state_ == State::Running && phase_ == Phase::Streaming; }
     SourceActivity activity() const override;
     const char *state_name() const override;
     const std::string &last_error() const override { return last_error_; }
