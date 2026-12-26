@@ -228,6 +228,30 @@ TEST_CASE("a value that changed in SteamVR while the runtime was off is found") 
     CHECK_FALSE(Bridge::changed_in_steamvr(e, {{e.id, 1}}, json(false)));   // The setting had another type before.
 }
 
+TEST_CASE("a value that SteamVR lost before it saved it is not a change by the user") {
+    const auto dir = std::filesystem::temp_directory_path() / ("babble_known_" + std::to_string(getpid()));
+    std::filesystem::create_directories(dir);
+    const auto file = dir / "steamvr_settings.json";
+    std::ofstream(file) << R"({"/a": 1})";
+    using Bridge = SteamVrSettingsBridge;
+    const Bridge::Entry e{"a", "/a", Bridge::Entry::Type::Int};
+    KnownValues k(file);
+    k.set("/a", 2, 1000);
+    k.tick(1000 + KnownValues::kSaveDelayNs - 1);
+    CHECK(k.values().at("/a") == 2);
+    // SteamVR ends now and starts again with the old value.
+    CHECK_FALSE(Bridge::changed_in_steamvr(e, KnownValues(file).values(), json(1)));
+    KnownValues same = k;
+    same.disconnected();
+    CHECK(same.values().at("/a") == 1);
+    // After the delay, the old value is a choice of the user.
+    k.tick(1000 + KnownValues::kSaveDelayNs);
+    CHECK(Bridge::changed_in_steamvr(e, KnownValues(file).values(), json(1)));
+    k.disconnected();
+    CHECK(k.values().at("/a") == 2);
+    std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("the old Mirror Image switch becomes the default flip of the Babble tracker") {
     const json old_settings = {{"pipelines", {{"face", {{"mirror", false}}}}}};
     json cfg = {{"pipelines", {{"face", {{"mirror", false}, {"rotate", 0}}}}}, {"sources", {{"face", {{"tracker_flip_h", true}}}}}};

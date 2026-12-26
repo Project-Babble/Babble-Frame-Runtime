@@ -14,6 +14,24 @@ namespace babble {
 
 class SteamVrClient;
 
+// Keeps the last value of each setting in SteamVR, and writes them to a state file for the next start.
+class KnownValues {
+public:
+    // SteamVR can lose a new value if it ends before it saves its own file, so write a value only after this time.
+    static constexpr uint64_t kSaveDelayNs = 30000000000ull;
+
+    explicit KnownValues(std::filesystem::path state_file);
+    const std::map<std::string, nlohmann::json> &values() const { return values_; }
+    void set(const std::string &id, const nlohmann::json &value, uint64_t now_ns);
+    void tick(uint64_t now_ns);   // Writes the file when it is time.
+    void disconnected();          // Goes back to the values in the file, because SteamVR can also start with older ones.
+
+private:
+    std::filesystem::path state_file_;
+    std::map<std::string, nlohmann::json> values_, saved_;
+    uint64_t save_at_ns_ = 0;   // The time of the next write, or 0.
+};
+
 // Copies runtime settings to the driver section of SteamVR Settings, and polls that section for user changes.
 class SteamVrSettingsBridge {
 public:
@@ -50,9 +68,7 @@ private:
     std::vector<Entry> entries_;
     uint64_t connection_ = 0;
     uint64_t next_poll_ns_ = 0;
-    std::map<std::string, nlohmann::json> known_;   // The last value for each id in SteamVR.
-    std::filesystem::path state_file_;
-    void save_known();
+    KnownValues known_;
 };
 
 }
