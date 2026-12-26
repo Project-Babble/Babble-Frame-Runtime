@@ -164,6 +164,12 @@ bool update_registration(const fs::path &dir, bool remove, bool *ok) {
             return false;
         }
         out << root.dump(1, '\t') << "\n";
+        out.close();   // A small file is written only here, so test the stream after this.
+        if (!out) {
+            Log("cannot write %s: %s", tmp.c_str(), strerror(errno));
+            unlink(tmp.c_str());
+            return false;
+        }
     }
     if (rename(tmp.c_str(), file.c_str()) != 0) {
         Log("cannot replace %s: %s", file.c_str(), strerror(errno));
