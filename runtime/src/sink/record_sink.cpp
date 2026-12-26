@@ -72,7 +72,8 @@ const char *timestamp_kind(FrameOrigin o) {
     switch (o) {
     case FrameOrigin::EyeL:
     case FrameOrigin::EyeR: return "detected";   // dsp_service has no frame timestamp, so this is the time of the poll.
-    case FrameOrigin::Face: return "arrival";    // UVC payloads have no timestamp, so this is the arrival time.
+    case FrameOrigin::Face:
+    case FrameOrigin::FaceR: return "arrival";   // UVC payloads have no timestamp, so this is the arrival time.
     case FrameOrigin::MouthL:
     case FrameOrigin::MouthR: return "sensor";   // This is the V4L2 buffer timestamp.
     }

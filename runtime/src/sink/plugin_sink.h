@@ -22,9 +22,6 @@ public:
     bool start() override;
     void stop() override;
 
-    // The directory where the sink looks for a library that has only a name.
-    static std::filesystem::path plugin_dir();
-
 private:
     // The callbacks of the host table, where ctx is this.
     static uint32_t host_signal_count(void *ctx);

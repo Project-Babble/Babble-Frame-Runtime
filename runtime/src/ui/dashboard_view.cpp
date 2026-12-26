@@ -40,6 +40,8 @@ constexpr Color kRed = Color::hex(0xf0544f);
 constexpr Color kGrey = Color::hex(0x6b6b6b);
 
 constexpr float kMargin = 56;
+constexpr float kListBelow = 118;    // The space under a list, for the buttons at the bottom of a page.
+constexpr float kScrollStep = 100;   // The pixels that one step of the thumbstick scrolls, about one row.
 
 // Each eye has a gaze plot and three output meters with labels.
 constexpr float kPlot = 174, kEyeGroupW = 532;
@@ -188,7 +190,61 @@ float DashboardView::render_block(Canvas &c, float y, Icon icon, float row_h) {
     return kMargin + 80;
 }
 
-bool DashboardView::hovered(const Rect &r) const { return pointer_ && r.contains(pointer_->x, pointer_->y); }
+bool DashboardView::hovered(const Rect &r) const {
+    return pointer_ && r.contains(pointer_->x, pointer_->y) && (!list_ || list_->contains(pointer_->x, pointer_->y));
+}
+
+float DashboardView::begin_list(Canvas &c, float top, float bottom, float content_h) {
+    scroll_max_ = std::max(0.0f, std::ceil(content_h - (bottom - top)));
+    Scroll &sc = scroll_[size_t(page_)];
+    sc.y = std::clamp(sc.y, 0.0f, scroll_max_);   // The list can be shorter than in the last render.
+    sc.target = std::clamp(sc.target, 0.0f, scroll_max_);
+    list_ = Rect{0, top, float(c.width()), bottom - top};
+    list_hits_ = hits_.size();
+    c.set_clip(int(top), int(bottom));
+    return top - std::round(sc.y);
+}
+
+void DashboardView::end_list(Canvas &c) {
+    c.reset_clip();
+    const Rect area = *list_;
+    list_.reset();
+    for (size_t i = list_hits_; i < hits_.size(); i++) {
+        Rect &r = hits_[i].rect;
+        const float y0 = std::max(r.y, area.y), y1 = std::min(r.y + r.h, area.y + area.h);
+        r.y = y0;
+        r.h = std::max(0.0f, y1 - y0);   // A rect with no height gets no clicks.
+    }
+    if (scroll_max_ <= 0)
+        return;
+    // The bar is in the right margin, and its length shows how much of the list is visible.
+    const Rect track{area.w - kMargin + 16, area.y + 4, 8, area.h - 8};
+    const float h = std::max(48.0f, track.h * area.h / (area.h + scroll_max_));
+    c.fill_rect(track, kPanel, 4);
+    c.fill_rect({track.x, track.y + (track.h - h) * scroll_[size_t(page_)].y / scroll_max_, track.w, h}, kGrey, 4);
+}
+
+void DashboardView::scroll(float steps) {
+    if (!std::isfinite(steps))
+        return;
+    Scroll &sc = scroll_[size_t(page_)];
+    sc.target = std::clamp(sc.target - steps * kScrollStep, 0.0f, scroll_max_);
+}
+
+bool DashboardView::animate_scroll(uint64_t now_ns) {
+    Scroll &sc = scroll_[size_t(page_)];
+    if (sc.y == sc.target) {
+        scroll_at_ns_ = 0;
+        return false;
+    }
+    // The first step has no last time, so it uses the time of one frame.
+    const float dt = scroll_at_ns_ && now_ns > scroll_at_ns_ ? std::min(0.1f, float(now_ns - scroll_at_ns_) * 1e-9f) : 0.016f;
+    scroll_at_ns_ = now_ns;
+    sc.y += (sc.target - sc.y) * (1 - std::exp(-dt / 0.06f));
+    if (std::fabs(sc.target - sc.y) < 0.5f)
+        sc.y = sc.target;
+    return true;
+}
 
 std::string DashboardView::fit(const Font &f, const std::string &text, float px, float max_w) const {
     if (f.measure(text, px) <= max_w)
@@ -209,6 +265,7 @@ void DashboardView::render(Canvas &c, const Status &status, const std::vector<Ch
                            std::optional<Point> pointer) {
     pointer_ = pointer;
     hits_.clear();
+    scroll_max_ = 0;   // A page with a list sets this again.
     c.clear(kBg);
     if (page_ == Page::Home) {
         render_home(c, status);
@@ -231,6 +288,10 @@ void DashboardView::render(Canvas &c, const Status &status, const std::vector<Ch
         render_camera_options(c, status);
     } else if (page_ == Page::CameraResolution) {
         render_camera_resolution(c, status);
+    } else if (page_ == Page::Plugins) {
+        render_plugins(c, status);
+    } else if (page_ == Page::Plugin) {
+        render_plugin(c, status);
     } else {
         render_settings(c, choices, status);
     }
@@ -261,7 +322,9 @@ void DashboardView::render_home(Canvas &c, const Status &s) {
         render_icon(c, i == 0 ? Icon::Mouth : Icon::Eye, r.x + 20, r.y + 30, kMuted);
         medium_.draw(c, r.x + 76, r.y + 47, names[i], 28, kText);
         std::string detail = health_word(f.health);
-        if (!f.available)
+        if (f.health == Health::Fault && !f.available && !f.detail.empty())
+            detail = f.detail;   // A mouth plugin did not load.
+        else if (!f.available)
             detail = "Not configured";
         else if (!f.tracking)
             detail = "Off";
@@ -281,8 +344,13 @@ void DashboardView::render_home(Canvas &c, const Status &s) {
             text_right = hit.x - 12;
         }
         regular_.draw(c, r.x + 76, r.y + 79, fit(regular_, detail, 22, text_right - r.x - 76), 22, kMuted);
-        const char *source = i == 1 ? "Headset eye tracking" : s.mouth_source == "usb" ? "USB camera" : "Headset mouth cameras";
-        regular_.draw(c, r.x + 76, r.y + 111, source, 19, kMuted);
+        std::string source = i == 1 ? "Headset eye tracking" : s.mouth_source == "usb" ? "USB camera" : "Headset mouth cameras";
+        for (const PluginRow &p : s.plugins)
+            if (i == 0 && s.mouth_source == plugin_mouth_source(p.id))
+                source = p.label;
+        if (i == 0 && !s.restart_note.empty())
+            source = s.restart_note;
+        regular_.draw(c, r.x + 76, r.y + 111, fit(regular_, source, 19, text_right - r.x - 76), 19, kMuted);
     }
 }
 
@@ -541,10 +609,17 @@ void DashboardView::render_settings(Canvas &c, const std::vector<Choice> &choice
             continue;
         *summary += (summary->empty() ? "" : "  ·  ") + ch.label + " " + choice_value(ch);
     }
-    if (s.mouth_source_selectable)
-        mouth += std::string(mouth.empty() ? "" : "  ·  ") + (s.mouth_source == "usb" ? "USB camera" : "Headset");
+    std::string source = s.mouth_source == "frunk" ? "Headset" : "USB camera";
+    bool from_plugin = false;
+    for (const PluginRow &p : s.plugins)
+        if (s.mouth_source == plugin_mouth_source(p.id)) {
+            source = p.label;
+            from_plugin = true;
+        }
+    if (s.mouth_source_selectable || from_plugin)
+        mouth += (mouth.empty() ? "" : "  ·  ") + source;
 
-    size_t rows = (s.outputs.empty() ? 0 : 1) + (eye.empty() ? 0 : 1) + 1;
+    size_t rows = (s.outputs.empty() ? 0 : 1) + (eye.empty() ? 0 : 1) + 1 + !s.plugins_dir.empty();
     for (const Choice &ch : choices)
         rows += ch.page == ChoicePage::Settings;
     const RowLayout l = row_layout(c, rows, 130);
@@ -565,6 +640,17 @@ void DashboardView::render_settings(Canvas &c, const std::vector<Choice> &choice
     render_link_row(c, y, l.row_h, Icon::Mouth, "Mouth Tracking", mouth.empty() ? "USB camera" : mouth,
                     Hit::OpenMouth);
     y += l.row_h;
+    if (!s.plugins_dir.empty()) {
+        std::string on;
+        for (const PluginRow &p : s.plugins)
+            if (p.on)
+                on += (on.empty() ? "" : ", ") + p.label;
+        render_link_row(c, y, l.row_h, Icon::Settings, "Plugins",
+                        s.plugins.empty() ? "Add support for more devices and apps." : on.empty() ? "All plugins are off."
+                                                                                                  : "On: " + on,
+                        Hit::OpenPlugins);
+        y += l.row_h;
+    }
     render_choice_rows(c, y, l.row_h, choices, ChoicePage::Settings, s);
 }
 
@@ -598,8 +684,22 @@ void DashboardView::render_choice_page(Canvas &c, const char *title, const std::
 void DashboardView::render_mouth_page(Canvas &c, const std::vector<Choice> &choices, const Status &s) {
     const float W = float(c.width());
     render_back(c, "Mouth Tracking");
-    const bool selectable = s.mouth_source_selectable;
-    const bool usb = !selectable || s.mouth_source == "usb";
+    // The choices are the headset cameras if the build has them, a USB camera, and each mouth plugin.
+    std::vector<std::string> values, labels;
+    if (s.mouth_source_selectable) {
+        values.push_back("frunk");
+        labels.push_back("Headset");
+    }
+    values.push_back("usb");
+    labels.push_back("USB");
+    for (const PluginRow &p : s.plugins)
+        if (p.mouth && !p.broken) {
+            values.push_back(plugin_mouth_source(p.id));
+            labels.push_back(p.short_label);
+        }
+    const bool selectable = values.size() > 1;
+    const bool usb = s.usb_camera && (!s.mouth_source_selectable || s.mouth_source != "frunk");
+    const int selected = int(std::find(values.begin(), values.end(), s.mouth_source) - values.begin());
     size_t rows = selectable ? 1 : 0;
     for (const Choice &ch : choices)
         rows += ch.page == ChoicePage::Mouth;
@@ -611,18 +711,27 @@ void DashboardView::render_mouth_page(Canvas &c, const std::vector<Choice> &choi
     // Show the mouth source if there is a choice, and for USB a link to the camera page.
     if (selectable) {
         const float tx = render_block(c, y, Icon::Mouth, row_h);
-        const float ctl_x = render_segments(c, W - kMargin - 16, y + seg_y, {"Headset", "USB"}, usb ? 1 : 0,
+        const float seg_w = std::min(160.0f, 640 / float(values.size()));
+        for (std::string &label : labels)
+            label = fit(medium_, label, 24, seg_w - 12);
+        const float ctl_x = render_segments(c, W - kMargin - 16, y + seg_y, labels, selected,
                                            [&](size_t k, const Rect &r) {
                                                Hit h{Hit::MouthSource, r};
-                                               h.text = k == 1 ? "usb" : "frunk";
+                                               h.text = values[k];
                                                hits_.push_back(h);
                                            },
-                                           seg_h);
+                                           seg_h, seg_w);
         medium_.draw(c, tx, y + 48 - d, "Mouth Tracking Source", 26, kText);
         regular_.draw(c, tx, y + 83 - d,
-                      fit(regular_, "Use the headset cameras or a USB camera.", 21, ctl_x - tx - 24), 21, kMuted);
+                      fit(regular_,
+                          values.size() > (s.mouth_source_selectable ? 2 : 1)
+                              ? "Pick what tracks your mouth."
+                              : "Use the headset cameras or a USB camera.",
+                          21, ctl_x - tx - 24),
+                      21, kMuted);
         y += row_h;
     }
+    render_apply_button(c, s);
     if (usb) {
         const Rect row{kMargin, y + 4, W - 2 * kMargin, 80};
         c.fill_rect(row, hovered(row) ? kCardHover : kCard, 6);
@@ -831,6 +940,188 @@ float DashboardView::render_text_field(Canvas &c, float right, float y, const st
     return r.x;
 }
 
+void DashboardView::hit_setting(const Rect &r, const std::string &id, const std::string &json) {
+    Hit h{Hit::OutputSetting, r};
+    h.text = id;
+    h.json = json;
+    hits_.push_back(h);
+}
+
+float DashboardView::render_module_option(Canvas &c, float right, float y, const ModuleOption &o) {
+    if (o.text)
+        return render_text_field(c, right, y, o.id, o.value);
+    const float seg_h = 56, pad = 4;
+    float seg_w = 96;   // The segments grow to fit the widest label, if there is space for them.
+    for (size_t k = 0; k < o.values.size(); k++)
+        seg_w = std::max(seg_w, medium_.measure(k < o.labels.size() ? o.labels[k] : o.values[k], 22) + 24);
+    seg_w = std::min(seg_w, 640 / float(std::max<size_t>(1, o.values.size())));
+    const float ctl_w = seg_w * float(o.values.size()) + 2 * pad;
+    const Rect ctl{right - ctl_w, y, ctl_w, seg_h + 2 * pad};
+    c.fill_rect(ctl, kPanel, 4);
+    for (size_t k = 0; k < o.values.size(); k++) {
+        const Rect seg{ctl.x + pad + float(k) * seg_w, ctl.y + pad, seg_w, seg_h};
+        const bool on = o.values[k] == o.value;
+        if (on || hovered(seg))
+            c.fill_rect(seg, on ? kAccent : kCardHover, 3);
+        const float px = 22;
+        const std::string label = fit(medium_, k < o.labels.size() ? o.labels[k] : o.values[k], px, seg_w - 8);
+        medium_.draw(c, seg.x + (seg.w - medium_.measure(label, px)) / 2,
+                     seg.y + (seg.h + medium_.cap_height(px)) / 2, label, px, on ? kText : kMuted);
+        hit_setting(seg, o.id, o.values[k]);
+    }
+    return ctl.x;
+}
+
+void DashboardView::render_apply_button(Canvas &c, const Status &s) {
+    if (s.restart_note.empty())
+        return;
+    const bool armed = restart_armed(mono_ns());
+    hits_.push_back({Hit::Restart, render_button(c, float(c.width()) - kMargin, 42,
+                                                 armed ? "Confirm Restart" : "Restart to Apply", true)});
+    if (page_ != Page::Plugin)   // The plugin page draws its own line.
+        regular_.draw(c, kMargin, 142, fit(regular_, s.restart_note, 21, float(c.width()) - 2 * kMargin), 21, kAmber);
+}
+
+void DashboardView::render_status_line(Canvas &c, float x, float baseline, Health health, const std::string &text,
+                                       float max_w) {
+    c.fill_circle(x + 7, baseline - 7, 7, health_color(health));
+    regular_.draw(c, x + 24, baseline, fit(regular_, text, 21, max_w - 24), 21, kMuted);
+}
+
+// Draws one row for each plugin with its status and its switch. A click on the row opens the page of the plugin.
+void DashboardView::render_plugins(Canvas &c, const Status &s) {
+    const float W = float(c.width()), H = float(c.height());
+    render_back(c, "Plugins");
+    if (s.restart_note.empty())
+        hits_.push_back({Hit::RescanPlugins, render_button(c, W - kMargin, 42, "Rescan", false)});
+    render_apply_button(c, s);
+
+    const float row_h = 110, d = (124 - row_h) / 2;
+    float y = begin_list(c, 160, H - kListBelow, row_h * float(s.plugins.size()));
+    for (const PluginRow &p : s.plugins) {
+        const Rect row{kMargin, y + 4, W - 2 * kMargin, row_h - 12};
+        float right = row.x + row.w - 24;
+        std::optional<Rect> sw_hit;
+        if (!p.broken)   // The hit area of the switch comes first, so that it wins over the row.
+            sw_hit = Rect{row.x + row.w - 16 - 92 - 24, row.y, 16 + 92 + 24, row.h};
+        c.fill_rect(row, hovered(row) && !(sw_hit && hovered(*sw_hit)) ? kCardHover : kCard, 6);
+        render_icon(c, p.mouth ? Icon::Mouth : Icon::Settings, kMargin + 20, y + row_h / 2 - 22, kMuted);
+        if (sw_hit) {
+            render_switch(c, {W - kMargin - 16 - 92, y + 36 - d, 92, 52}, p.on, hovered(*sw_hit), health_color(p.health));
+            Hit h{Hit::PluginSwitch, *sw_hit, 0, p.on ? 0.0 : 1.0};
+            h.text = p.id;
+            hits_.push_back(h);
+            right = sw_hit->x - 12;
+        }
+        const float tx = kMargin + 80;
+        const std::string version = fit(regular_, p.version, 21, 160);
+        const std::string label = fit(medium_, p.label, 26, right - tx - (version.empty() ? 0 : 12 + regular_.measure(version, 21)));
+        medium_.draw(c, tx, y + 48 - d, label, 26, kText);
+        regular_.draw(c, tx + medium_.measure(label, 26) + 12, y + 48 - d, version, 21, kMuted);
+        render_status_line(c, tx, y + 83 - d, p.health, p.status, right - tx);
+        Hit h{Hit::OpenPlugin, row};
+        h.text = p.id;
+        hits_.push_back(h);
+        y += row_h;
+    }
+    end_list(c);
+    if (s.plugins.empty()) {
+        regular_.draw(c, kMargin, y + 40, "No plugins yet. Copy a plugin folder to this folder on the headset:", 26, kMuted);
+        regular_.draw(c, kMargin, y + 80, fit(regular_, s.plugins_dir, 23, W - 2 * kMargin), 23, kText);
+    }
+
+    regular_.draw(c, 150, H - 77, "Plugins run with full access to Babble. Only add plugins that you trust.", 22, kMuted);
+}
+
+// Draws the parts and the settings of one plugin.
+void DashboardView::render_plugin(Canvas &c, const Status &s) {
+    const float W = float(c.width()), H = float(c.height());
+    const auto it = std::find_if(s.plugins.begin(), s.plugins.end(),
+                                 [&](const PluginRow &p) { return p.id == shown_plugin_; });
+    if (it == s.plugins.end()) {   // The plugin was removed.
+        page_ = Page::Plugins;
+        render_plugins(c, s);
+        return;
+    }
+    const PluginRow &p = *it;
+    const float title_w = s.restart_note.empty() ? 780 : 640;
+    render_back(c, fit(medium_, p.label, 32, title_w).c_str());
+    if (!s.restart_note.empty()) {
+        render_apply_button(c, s);
+    } else {
+        if (!p.broken) {
+            const Rect sw{W - kMargin - 92, 48, 92, 52}, hit{sw.x - 24, 36, 92 + 24 + kMargin, 76};
+            render_switch(c, sw, p.on, hovered(hit), health_color(p.health));
+            Hit h{Hit::PluginSwitch, hit, 0, p.on ? 0.0 : 1.0};
+            h.text = p.id;
+            hits_.push_back(h);
+        }
+    }
+    // The line under the title has the last rejected setting of this plugin, else the restart note, else its version.
+    std::string line = p.version.empty() ? p.hint : "Version " + p.version + (p.hint.empty() ? "" : "  ·  " + p.hint);
+    Color line_color = kMuted;
+    if (!s.restart_note.empty()) {
+        line = s.restart_note;
+        line_color = kAmber;
+    }
+    if (!s.output_error.empty() && std::any_of(p.options.begin(), p.options.end(),
+                                               [&](const ModuleOption &o) { return o.id == s.output_error_id; })) {
+        line = s.output_error;
+        line_color = kRed;
+    }
+    regular_.draw(c, kMargin, 142, fit(regular_, line, 21, W - 2 * kMargin), 21, line_color);
+
+    std::vector<PluginRow::Part> parts = p.parts;
+    if (parts.empty())
+        parts.push_back({"Status", p.status, p.health});
+    const float top = 160, bottom = H - kListBelow;
+    const size_t rows = parts.size() + p.options.size() + !p.broken;
+    const float row_h = std::clamp(std::floor((bottom - top) / float(rows)), 80.0f, 116.0f);
+    float y = begin_list(c, top, bottom, row_h * float(rows));
+    const float shift = (124 - row_h) / 2;   // Keeps the content in the centre of a row.
+    for (const auto &part : parts) {
+        const float tx = render_block(c, y, part.label == "Model"    ? Icon::Rate
+                                                 : part.label == "Camera" ? Icon::Camera
+                                                 : p.mouth                ? Icon::Mouth
+                                                                          : Icon::Settings,
+                                      row_h);
+        medium_.draw(c, tx, y + 48 - shift, part.label, 26, kText);
+        render_status_line(c, tx, y + 83 - shift, part.health, part.status, W - kMargin - 24 - tx);
+        y += row_h;
+    }
+    for (const ModuleOption &o : p.options) {
+        const float tx = render_block(c, y, Icon::Settings, row_h);
+        const float left = render_module_option(c, W - kMargin - 16, y + row_h / 2 - 34, o);
+        medium_.draw(c, tx, y + row_h / 2 + 7, fit(medium_, o.label, 26, left - tx - 24), 26, kText);
+        y += row_h;
+    }
+    if (!p.broken)
+        render_link_row(c, y, row_h, p.mouth ? Icon::Mouth : Icon::Settings, p.mouth ? "Mouth Tracking" : "Outputs",
+                        p.mouth ? "Pick what tracks your mouth." : "All apps and devices that get your tracking.",
+                        p.mouth ? Hit::OpenMouth : Hit::OpenOutputs);
+    end_list(c);
+
+    std::string note = "This plugin came with Babble.";
+    float right = W - kMargin;
+    if (p.removable && !p.on) {
+        const bool armed = remove_armed(mono_ns());
+        const std::string text = armed ? "Confirm Remove" : "Remove";
+        const Rect r = render_button(c, right, H - 116, text, false);
+        if (armed) {
+            c.fill_rect(r, kRed, 4);
+            medium_.draw(c, r.x + 24, r.y + (r.h + medium_.cap_height(24)) / 2, text, 24, kText);
+        }
+        Hit h{Hit::RemovePlugin, r};
+        h.text = p.id;
+        hits_.push_back(h);
+        right = r.x - 32;
+        note = "Remove deletes the plugin from the headset.";
+    } else if (p.removable) {
+        note = "To remove this plugin, turn it off first.";
+    }
+    regular_.draw(c, 150, H - 77, fit(regular_, note, 22, right - 150), 22, kMuted);
+}
+
 // Draws the PC address and one row for each output module, with its switch, its settings and its status.
 void DashboardView::render_outputs(Canvas &c, const Status &s) {
     const float W = float(c.width());
@@ -841,14 +1132,8 @@ void DashboardView::render_outputs(Canvas &c, const Status &s) {
     const float bottom = float(c.height()) - 130;   // Keep the corner of the cog clear.
     const float row_h = std::clamp(std::floor((bottom - 160) / float(s.outputs.size() + 1)), 92.0f, 116.0f);
     const float d = (124 - row_h) / 2;
-    auto hit_setting = [&](const Rect &r, const std::string &id, const std::string &json) {
-        Hit h{Hit::OutputSetting, r};
-        h.text = id;
-        h.json = json;
-        hits_.push_back(h);
-    };
 
-    float y = 160;
+    float y = begin_list(c, 160, float(c.height()) - kListBelow, row_h * float(s.outputs.size() + 1));
     {
         const float tx = render_block(c, y, Icon::Settings, row_h);
         float left = render_text_field(c, W - kMargin - 16, y + 30 - d, "/pc_address",
@@ -869,8 +1154,6 @@ void DashboardView::render_outputs(Canvas &c, const Status &s) {
         y += row_h;
     }
     for (const OutputModule &m : s.outputs) {
-        if (y + row_h > bottom + 12)
-            break;
         c.fill_rect({kMargin, y + 4, W - 2 * kMargin, row_h - 12}, kCard, 6);
         const float tx = kMargin + 28;
         const Rect sw{W - kMargin - 16 - 92, y + 36 - d, 92, 52};
@@ -879,34 +1162,14 @@ void DashboardView::render_outputs(Canvas &c, const Status &s) {
         render_switch(c, sw, m.on, hovered(sw_hit), m.ok ? kGreen : kAmber);
         hit_setting(sw_hit, "/outputs/" + m.id, m.on ? "false" : "true");
         float left = sw_hit.x - 12;
-        for (auto it = m.options.rbegin(); it != m.options.rend(); ++it) {
-            const ModuleOption &o = *it;
-            if (o.text) {
-                left = render_text_field(c, left, y + 30 - d, o.id, o.value) - 16;
-                continue;
-            }
-            const float seg_w = 96, seg_h = 56, pad = 4;
-            const float ctl_w = seg_w * float(o.values.size()) + 2 * pad;
-            const Rect ctl{left - ctl_w, y + 30 - d, ctl_w, seg_h + 2 * pad};
-            c.fill_rect(ctl, kPanel, 4);
-            for (size_t k = 0; k < o.values.size(); k++) {
-                const Rect seg{ctl.x + pad + float(k) * seg_w, ctl.y + pad, seg_w, seg_h};
-                const bool on = o.values[k] == o.value;
-                if (on || hovered(seg))
-                    c.fill_rect(seg, on ? kAccent : kCardHover, 3);
-                const std::string label = k < o.labels.size() ? o.labels[k] : o.values[k];
-                const float px = 22;
-                medium_.draw(c, seg.x + (seg.w - medium_.measure(label, px)) / 2,
-                             seg.y + (seg.h + medium_.cap_height(px)) / 2, label, px, on ? kText : kMuted);
-                hit_setting(seg, o.id, o.values[k]);
-            }
-            left = ctl.x - 16;
-        }
+        for (auto it = m.options.rbegin(); it != m.options.rend(); ++it)
+            left = render_module_option(c, left, y + 30 - d, *it) - 16;
         medium_.draw(c, tx, y + 48 - d, fit(medium_, m.label, 26, left - tx - 8), 26, kText);
         const std::string &line = m.on && !m.status.empty() ? m.status : m.hint;
         regular_.draw(c, tx, y + 83 - d, fit(regular_, line, 21, left - tx - 8), 21, kMuted);
         y += row_h;
     }
+    end_list(c);
 }
 
 // Draws the USB camera page with the automatic choice and each camera from the last refresh.
@@ -915,13 +1178,6 @@ void DashboardView::render_cameras(Canvas &c, const std::vector<Choice> &choices
     render_back(c, "USB Camera");
 
     hits_.push_back({Hit::Refresh, render_button(c, W - kMargin, 42, "Refresh", false)});
-
-    float y = 150;
-    for (size_t i = 0; i < choices.size(); i++)   // The camera settings, such as the mirror, come first.
-        if (choices[i].page == ChoicePage::Cameras && choices[i].boolean) {
-            render_switch_row(c, y, i, choices[i], 104);
-            y += 104;
-        }
 
     struct Row {
         std::string id, label, detail;
@@ -936,10 +1192,17 @@ void DashboardView::render_cameras(Canvas &c, const std::vector<Choice> &choices
     if (selected_missing)
         rows.push_back({s.camera, "Selected camera", s.camera + " \u00b7 not connected"});
 
-    const float row_h = 92;
+    const auto setting = [](const Choice &ch) { return ch.page == ChoicePage::Cameras && ch.boolean; };
+    const float row_h = 92, setting_h = 104;
+    float y = begin_list(c, 150, float(c.height()) - kListBelow,
+                         setting_h * float(std::count_if(choices.begin(), choices.end(), setting)) +
+                             row_h * float(rows.size()));
+    for (size_t i = 0; i < choices.size(); i++)   // The camera settings, such as the mirror, come first.
+        if (setting(choices[i])) {
+            render_switch_row(c, y, i, choices[i], setting_h);
+            y += setting_h;
+        }
     for (const Row &r : rows) {
-        if (y + row_h > float(c.height()) - 150)
-            break;   // Keep the corner of the cog clear.
         const Rect box{kMargin, y, W - 2 * kMargin, row_h - 12};
         const bool on = r.id == s.camera;
         c.fill_rect(box, on ? kCardHover : hovered(box) ? kCardHover : kCard, 6);
@@ -977,6 +1240,7 @@ void DashboardView::render_cameras(Canvas &c, const std::vector<Choice> &choices
         hits_.push_back(h);
         y += row_h;
     }
+    end_list(c);
     if (s.cameras.empty())
         regular_.draw(c, kMargin, y + 40, "No USB cameras found. Connect a camera, then select Refresh.", 26, kMuted);
 }
@@ -1156,10 +1420,8 @@ void DashboardView::render_camera_resolution(Canvas &c, const Status &s) {
     if (!f)
         return;
     const float row_h = 80;
-    float y = 140;
+    float y = begin_list(c, 140, float(c.height()) - kListBelow, row_h * float(f->sizes.size()));
     for (const auto &z : f->sizes) {
-        if (y + row_h > float(c.height()) - 130)
-            break;   // Keep the corner of the cog clear.
         const Rect box{kMargin, y, W - 2 * kMargin, row_h - 10};
         const bool on = z.width == cam.settings.width && z.height == cam.settings.height;
         c.fill_rect(box, on || hovered(box) ? kCardHover : kCard, 6);
@@ -1183,6 +1445,7 @@ void DashboardView::render_camera_resolution(Canvas &c, const Status &s) {
         hits_.push_back(h);
         y += row_h;
     }
+    end_list(c);
 }
 
 void DashboardView::render_cog(Canvas &c) {
@@ -1225,21 +1488,25 @@ int DashboardView::hit_at(std::optional<Point> p) const {
 
 DashboardView::ClickResult DashboardView::click(Point p) {
     ClickResult out;
+    const Page before = page_;
+    bool back = false;
     for (const Hit &h : hits_) {
         if (!h.rect.contains(p.x, p.y))
             continue;
         switch (h.kind) {
         case Hit::Cog:
-            restart_armed_until_ns_ = 0;
+            restart_armed_until_ns_ = remove_armed_until_ns_ = 0;
             page_ = page_ == Page::Home ? Page::Settings : Page::Home;
             out.redraw = true;
             break;
         case Hit::Back:
-            restart_armed_until_ns_ = 0;
+            back = true;
+            restart_armed_until_ns_ = remove_armed_until_ns_ = 0;
             page_ = page_ == Page::EyeSources || page_ == Page::EyeModifiers ? Page::Eye
                     : page_ == Page::CameraResolution ? Page::CameraOptions
                     : page_ == Page::CameraOptions  ? Page::Cameras
                     : page_ == Page::Cameras        ? Page::Mouth
+                    : page_ == Page::Plugin         ? Page::Plugins
                     : page_ == Page::Settings       ? Page::Home
                                                     : Page::Settings;
             out.redraw = true;
@@ -1251,6 +1518,38 @@ DashboardView::ClickResult DashboardView::click(Point p) {
             page_ = h.kind == Hit::OpenEye ? Page::Eye : h.kind == Hit::OpenMouth ? Page::Mouth : Page::Outputs;
             out.redraw = true;
             break;
+        case Hit::OpenPlugins:
+            restart_armed_until_ns_ = 0;
+            page_ = Page::Plugins;
+            out.rescan_plugins = true;   // Show the plugins that are in the folder now.
+            out.redraw = true;
+            break;
+        case Hit::RescanPlugins:
+            out.rescan_plugins = true;
+            out.redraw = true;
+            break;
+        case Hit::OpenPlugin:
+            restart_armed_until_ns_ = remove_armed_until_ns_ = 0;
+            shown_plugin_ = h.text;
+            page_ = Page::Plugin;
+            out.redraw = true;
+            break;
+        case Hit::PluginSwitch:
+            remove_armed_until_ns_ = 0;
+            out.plugin_switch = std::make_pair(h.text, h.value > 0.5);
+            out.redraw = true;
+            break;
+        case Hit::RemovePlugin: {
+            const uint64_t now = mono_ns();
+            if (remove_armed(now)) {
+                out.remove_plugin = h.text;
+                remove_armed_until_ns_ = 0;
+            } else {
+                remove_armed_until_ns_ = now + 3'000'000'000ull;
+            }
+            out.redraw = true;
+            break;
+        }
         case Hit::OutputSetting:
             out.output_setting = std::make_pair(h.text, h.json);
             out.redraw = true;
@@ -1349,6 +1648,8 @@ DashboardView::ClickResult DashboardView::click(Point p) {
         }
         break;
     }
+    if (page_ != before && !back)   // A page opens at the top of its list, and Back keeps the place.
+        scroll_[size_t(page_)] = {};
     return out;
 }
 

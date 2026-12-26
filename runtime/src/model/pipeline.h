@@ -95,6 +95,8 @@ protected:
     virtual void reset_session() {}
     // The pipeline thread publishes the updates, but drops them during a hold.
     void publish(std::span<const std::pair<SignalId, Signal>> updates);
+    // True while the headset or the feed is off, when publish() drops all updates.
+    bool held();
 
     std::string name_;
     nlohmann::json cfg_;

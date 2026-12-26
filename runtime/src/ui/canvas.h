@@ -31,6 +31,12 @@ public:
     const uint8_t *data() const { return px_.data(); }
 
     void clear(Color c);
+    // Keeps all shapes, images and text inside the pixel rows y0 to y1, until reset_clip().
+    void set_clip(int y0, int y1) {
+        clip0_ = std::clamp(y0, 0, h_);
+        clip1_ = std::clamp(y1, clip0_, h_);
+    }
+    void reset_clip() { set_clip(0, h_); }
     void fill_rect(Rect r, Color c, float radius = 0);
     void stroke_rect(Rect r, Color c, float radius, float width);
     void fill_circle(float cx, float cy, float radius, Color c);
@@ -47,8 +53,8 @@ private:
     // Blends each pixel in the box by the coverage from sdf, and skips sdf where inner(x, y) is true.
     template <typename Sdf, typename Inner>
     void fill_sdf(float x0, float y0, float x1, float y1, Color c, Sdf sdf, Inner inner) {
-        const int ix0 = std::max(0, int(std::floor(x0 - 1))), iy0 = std::max(0, int(std::floor(y0 - 1)));
-        const int ix1 = std::min(w_, int(std::ceil(x1 + 1))), iy1 = std::min(h_, int(std::ceil(y1 + 1)));
+        const int ix0 = std::max(0, int(std::floor(x0 - 1))), iy0 = std::max(clip0_, int(std::floor(y0 - 1)));
+        const int ix1 = std::min(w_, int(std::ceil(x1 + 1))), iy1 = std::min(clip1_, int(std::ceil(y1 + 1)));
         for (int y = iy0; y < iy1; y++) {
             uint8_t *row = &px_[size_t(y) * w_ * 4];
             for (int x = ix0; x < ix1; x++) {
@@ -80,6 +86,7 @@ private:
     }
 
     int w_, h_;
+    int clip0_ = 0, clip1_ = 0;
     std::vector<uint8_t> px_;
 };
 

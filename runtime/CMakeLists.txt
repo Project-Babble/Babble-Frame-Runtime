@@ -32,12 +32,15 @@ add_library(babble_core STATIC
     src/core/log.cpp
     src/core/metrics.cpp
     src/core/paths.cpp
+    src/core/plugin_library.cpp
+    src/core/plugin_package.cpp
     src/core/threading.cpp
     src/frame/frame_pool.cpp
     src/camera/eye/dsp_client.cpp
     src/camera/eye/scan/dma_arena.cpp
     src/camera/eye/scan/eye_ring.cpp
     src/camera/eye/scan/scan_eye_source.cpp
+    src/camera/plugin_source.cpp
     src/camera/tracking_source.cpp
     src/camera/usb/babble_usb_source.cpp
     src/camera/usb/jpeg.cpp
@@ -55,6 +58,7 @@ add_library(babble_core STATIC
     src/model/executorch_runner.cpp
     src/model/pipeline.cpp
     src/model/null_pipeline.cpp
+    src/model/plugin_pipeline.cpp
     src/model/babble_eye.cpp
     src/model/eye_kit.cpp
     src/model/babble_mono_face.cpp
@@ -180,7 +184,9 @@ if(BABBLE_TESTS)
         tests/test_dashboard.cpp
         tests/test_eye_server.cpp
         tests/test_packager.cpp
+        tests/test_plugin_package.cpp
         tests/test_plugin_sink.cpp
+        tests/test_plugin_tracking.cpp
         tests/test_link_sink.cpp
         tests/test_babble_tracker.cpp
         tests/test_pipeline_base.cpp
@@ -207,11 +213,24 @@ if(BABBLE_TESTS)
         BABBLE_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources")
     add_test(NAME babble_tests COMMAND babble_tests)
 
-    # The tests load the SDK template plugin and a plugin with a wrong ABI version.
+    # The tests load the SDK template plugin, a plugin for each tracking ABI, and a plugin with wrong ABI versions.
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../sdk/templates/output_plugin ${CMAKE_CURRENT_BINARY_DIR}/template_plugin)
-    add_library(babble_bad_abi_plugin SHARED tests/plugins/bad_abi.cpp)
-    target_include_directories(babble_bad_abi_plugin PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdk/include)
-    add_dependencies(babble_tests babble_udp_json babble_bad_abi_plugin)
+    foreach(plugin bad_abi test_source test_model)
+        add_library(babble_${plugin}_plugin SHARED tests/plugins/${plugin}.cpp)
+        target_include_directories(babble_${plugin}_plugin PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdk/include)
+        add_dependencies(babble_tests babble_${plugin}_plugin)
+    endforeach()
+    add_dependencies(babble_tests babble_udp_json)
     target_compile_definitions(babble_tests PRIVATE BABBLE_TEMPLATE_PLUGIN="$<TARGET_FILE:babble_udp_json>"
-        BABBLE_BAD_ABI_PLUGIN="$<TARGET_FILE:babble_bad_abi_plugin>")
+        BABBLE_BAD_ABI_PLUGIN="$<TARGET_FILE:babble_bad_abi_plugin>"
+        BABBLE_TEST_SOURCE_PLUGIN="$<TARGET_FILE:babble_test_source_plugin>"
+        BABBLE_TEST_MODEL_PLUGIN="$<TARGET_FILE:babble_test_model_plugin>")
+    # The plugins in plugins/ are separate from the runtime, and the folder can be empty or missing. Building them here
+    # makes sure that they still fit the SDK.
+    file(GLOB plugin_projects CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/*/CMakeLists.txt)
+    foreach(project ${plugin_projects})
+        get_filename_component(plugin_dir ${project} DIRECTORY)
+        get_filename_component(plugin ${plugin_dir} NAME)
+        add_subdirectory(${plugin_dir} ${CMAKE_CURRENT_BINARY_DIR}/plugins/${plugin})
+    endforeach()
 endif()

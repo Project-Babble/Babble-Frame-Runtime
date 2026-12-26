@@ -15,6 +15,8 @@
 #include "core/log.h"
 #include "core/metrics.h"
 #include "core/paths.h"
+#include "core/plugin_library.h"
+#include "core/plugin_package.h"
 #include "core/threading.h"
 #include "model/executorch_runner.h"
 #include "model/pipeline.h"
@@ -298,24 +300,21 @@ const json *module_option(const json &sink_cfg, const std::string &key) {
     return nullptr;
 }
 
-// Returns why a value does not suit an option of an output module, or "" if it does.
-std::string module_option_error(const json &opt, const json &value) {
-    const std::string kind = opt.value("kind", "choice"), validate = opt.value("validate", "");
-    if (kind == "choice") {
-        for (const json &v : opt.value("values", json::array()))
-            if (v == value)
-                return "";
-        return "not one of the choices";
-    }
-    if (opt.value("numeric", false) && !value.is_number_integer())
-        return "not a number";
-    if (!opt.value("numeric", false) && !value.is_string())
-        return "not text";
-    if (validate == "port" && (value.get<int64_t>() < 1 || value.get<int64_t>() > 65535))
-        return "not a port from 1 to 65535";
-    if (validate == "ipv4" && !valid_pc_address(value.get<std::string>()))
-        return "not an IPv4 address";
-    return "";
+// Makes the row of the Babble tab for one option of an output module or a plugin.
+ui::ModuleOption module_option_row(const json &o, const std::string &id, const json &value) {
+    ui::ModuleOption opt;
+    opt.id = id;
+    opt.label = o.value("label", o.value("id", o.value("key", "")));
+    opt.text = o.value("kind", "choice") == "text";
+    opt.numeric = o.value("numeric", false);
+    for (const json &v : o.value("values", json::array()))
+        opt.values.push_back(v.dump());
+    opt.labels = o.value("labels", std::vector<std::string>{});
+    if (opt.labels.empty())   // Show a text value without the quotes of JSON.
+        for (const json &v : o.value("values", json::array()))
+            opt.labels.push_back(v.is_string() ? v.get<std::string>() : v.dump());
+    opt.value = opt.text && value.is_string() ? value.get<std::string>() : value.dump();
+    return opt;
 }
 
 int add_epoll(int ep, int fd) {
@@ -337,6 +336,40 @@ int main(int argc, char **argv) {
     json cfg = load(opt);
     open_log_file(cfg, ShimLink::present());
     apply_log_level(cfg);
+
+    // The plugins that are folders with a plugin.json file. This does not load their code.
+    std::vector<PluginPackage> packages = find_plugin_packages();
+#if BABBLE_FRUNK_MOUTH
+    auto mouth_from_usb = [&] { return cfg.value("mouth_source", "frunk") == "usb"; };
+#else
+    auto mouth_from_usb = [] { return true; };
+#endif
+    // Returns the mouth plugin that the settings select, or null for the built-in USB camera.
+    auto selected_mouth_plugin = [&]() -> const PluginPackage * {
+        const PluginPackage *p = find_package(packages, cfg.value("mouth_plugin", ""));
+        return p && p->usable() && p->kind == PluginPackage::Kind::Mouth ? p : nullptr;
+    };
+    // The mouth plugin of this run, which a restart changes. The headset cameras do not need it, so then it is unset.
+    std::optional<PluginPackage> mouth_plugin;
+    json mouth_plugin_config;
+    auto plugin_settings = [&](const PluginPackage &p) {
+        return package_config(p, section(section(cfg, "plugins"), p.id.c_str()));
+    };
+    if (const PluginPackage *p = selected_mouth_plugin(); p && mouth_from_usb()) {
+        mouth_plugin = *p;
+        mouth_plugin_config = plugin_settings(*p);
+        apply_mouth_package(cfg, *p);
+    }
+    for (PluginPackage &p : packages) {
+        if (p.usable() && p.kind == PluginPackage::Kind::Output)
+            add_output_package(cfg, p);
+        LOG.info("plugin %s: %s %s%s%s", p.id.c_str(), p.name.c_str(), p.version.c_str(),
+                 mouth_plugin && mouth_plugin->id == p.id ? " (tracks the mouth)" : "",
+                 p.usable() ? "" : (", cannot be used: " + p.error).c_str());
+    }
+    if (const std::string id = cfg.value("mouth_plugin", ""); !id.empty() && !selected_mouth_plugin())
+        LOG.warn("mouth plugin %s is not installed or cannot be used; using the built-in USB camera", id.c_str());
+
     const json threads = cfg.value("threads", json::object());
     apply_thread_spec(thread_spec(threads, "main", "babble-runtime"));
 
@@ -399,6 +432,7 @@ int main(int argc, char **argv) {
         std::unique_ptr<ISink> sink;
         std::string output{};
         bool running = false;
+        bool from_package = false;   // The sink is a plugin folder and not part of the config or the build.
     };
     std::vector<SinkEntry> sinks;
     std::vector<ISink *> frame_taps;
@@ -428,7 +462,9 @@ int main(int argc, char **argv) {
             continue;
         if (sink->wants_frames())
             frame_taps.push_back(sink.get());
-        sinks.push_back({it.key(), std::move(sink), it.value().value("output", "")});
+        const PluginPackage *package = find_package(packages, it.key());
+        sinks.push_back({it.key(), std::move(sink), it.value().value("output", ""), false,
+                         package && package->usable() && package->kind == PluginPackage::Kind::Output});
     }
 
     // Use one XNNPACK thread because its threadpool ignores thread pinning and each model has its own pinned thread.
@@ -474,6 +510,8 @@ int main(int argc, char **argv) {
                                         SourceDeps{it.key(), threads, *slots[it.key()], stats, arbiter.ptr(), &steamvr});
         if (src)
             sources.push_back({it.key(), std::move(src)});
+        else
+            LOG.error("source %s: not started", it.key().c_str());
     }
 
     // Each output module has an on/off switch, and any number of them can run at the same time.
@@ -495,6 +533,11 @@ int main(int argc, char **argv) {
         if (it->sink->start()) {
             it->running = true;
             ++it;
+            continue;
+        }
+        if (it->from_package) {
+            LOG.error("sink %s: failed to start", it->name.c_str());
+            ++it;   // Keep the plugin so that its page shows the reason, and the user can try again.
             continue;
         }
         LOG.error("sink %s: failed to start; dropping it", it->name.c_str());
@@ -577,9 +620,12 @@ int main(int argc, char **argv) {
         k.sink = make_sink(sink_config(k.name), sink_deps(k.name));
         find_status_sinks();
         update_link_features();
-        if (was_running && !(k.running = k.sink->start()))
+        // A module that did not start with the old settings tries again with the new ones.
+        const bool want = k.output.empty() ? was_running : output_on(k.output);
+        if (want && !(k.running = k.sink->start()))
             LOG.error("sink %s: failed to start", k.name.c_str());
-        LOG.info("output: %s restarted with its new settings", output_label(k).c_str());
+        else
+            LOG.info("output: %s has its new settings", output_label(k).c_str());
     };
 
 #if BABBLE_FRUNK_MOUTH
@@ -588,7 +634,6 @@ int main(int argc, char **argv) {
         const json::json_pointer ptr(pointer);
         return cfg.contains(ptr) && std::string(cfg[ptr].type_name()) == fallback.type_name() ? cfg[ptr] : fallback;
     };
-    auto mouth_from_usb = [&] { return setting_at("/mouth_source", "frunk") == "usb"; };
     auto route_mouth = [&] {
         const bool on = setting_at("/sources/mouth/tracking", true).get<bool>();
         set_feed_tracking("mouth", on && !mouth_from_usb());
@@ -748,16 +793,36 @@ int main(int argc, char **argv) {
                                            SteamVrSettingsBridge::entries_from_config(cfg));
 
     // Applies a live setting change from any origin, saves it if necessary, and shows the new value elsewhere.
+    // The text of the Plugins page that tells which change waits for a restart, or "".
+    auto restart_note = [&]() -> std::string {
+        if (!mouth_from_usb())
+            return "";
+        const PluginPackage *want = selected_mouth_plugin();
+        if (want && !mouth_plugin)
+            return "Restart to use " + want->name;
+        if (!want && mouth_plugin)
+            return "Restart to use the USB camera";
+        if (want && want->id != mouth_plugin->id)
+            return "Restart to use " + want->name;
+        if (want && plugin_settings(*want) != mouth_plugin_config)
+            return "Restart to use the new settings of " + want->name;
+        return "";
+    };
+
     enum class Origin { Dashboard, SteamVr, Reload };
     auto origin_name = [](Origin o) {
         return o == Origin::Dashboard ? "the Babble tab" : o == Origin::SteamVr ? "SteamVR Settings" : "config reload";
     };
     const std::set<std::string> unsaved = unsaved_settings(cfg);
-    std::string output_error;   // The last rejected entry on the Outputs page, which the page shows.
+    std::string output_error;   // The last rejected entry, which the Outputs page and the plugin page show.
+    std::string output_error_id;   // The id of the setting of that entry.
     auto apply_setting_unchecked = [&](const std::string &id, const json &value, Origin origin) {
         const json::json_pointer ptr(id);
-        if (cfg.contains(ptr) && cfg[ptr] == value)
+        if (cfg.contains(ptr) && cfg[ptr] == value) {
+            if (id == output_error_id)
+                output_error.clear();   // The user typed the old value again.
             return;
+        }
         LOG.debug("settings: %s = %s from %s (was %s)", id.c_str(), value.dump().c_str(), origin_name(origin),
                   cfg.contains(ptr) ? cfg[ptr].dump().c_str() : "unset");
         bool applied = false, mouth_handled = false;
@@ -794,7 +859,8 @@ int main(int argc, char **argv) {
                 applied = true;
             } else if (const json *opt = module_option(cfg["sinks"][k.name], key)) {
                 // The module has no live option, so make it again with the new value.
-                if (const std::string err = module_option_error(*opt, value); !err.empty()) {
+                if (const std::string err = option_error(*opt, value); !err.empty()) {
+                    output_error_id = id;
                     output_error = opt->value("label", key) + ": " + (value.is_string() ? value.get<std::string>()
                                                                                           : value.dump()) +
                                    " is " + err;
@@ -807,6 +873,26 @@ int main(int argc, char **argv) {
                 applied = true;
             }
         }
+        if (id == "/mouth_plugin" && value.is_string()) {
+            // A restart applies this, because the runtime makes its sources and pipelines only at start.
+            const PluginPackage *p = find_package(packages, value.get<std::string>());
+            applied = value == "" || (p && p->usable() && p->kind == PluginPackage::Kind::Mouth);
+        }
+        for (const PluginPackage &p : packages) {
+            const std::string prefix = "/plugins/" + p.id + "/";
+            const json *o = id.starts_with(prefix) ? p.option(id.substr(prefix.size())) : nullptr;
+            if (!o || p.kind != PluginPackage::Kind::Mouth)
+                continue;
+            if (const std::string err = option_error(*o, value); !err.empty()) {
+                output_error_id = id;
+                output_error = o->value("label", o->value("id", "")) + ": " +
+                               (value.is_string() ? value.get<std::string>() : value.dump()) + " is " + err;
+                LOG.warn("settings: %s = %s is %s", id.c_str(), value.dump().c_str(), err.c_str());
+                return;
+            }
+            output_error.clear();
+            applied = true;
+        }
         if (id.starts_with("/outputs/") && value.is_boolean() &&
             std::any_of(sinks.begin(), sinks.end(), [&](const SinkEntry &k) { return "/outputs/" + k.output == id; })) {
             cfg[ptr] = value;
@@ -815,6 +901,7 @@ int main(int argc, char **argv) {
         }
         if (id == "/pc_address" && value.is_string()) {
             if (!valid_pc_address(value.get<std::string>())) {
+                output_error_id = id;
                 output_error = "PC Address: " + value.get<std::string>() + " is not an IPv4 address";
                 LOG.warn("settings: %s = %s is not an IPv4 address", id.c_str(), value.dump().c_str());
                 return;
@@ -867,6 +954,95 @@ int main(int argc, char **argv) {
         }
     };
 
+    // Selects a mouth source of the Babble tab: "frunk", "usb" or "plugin:<id>".
+    auto select_mouth_source = [&](const std::string &source) {
+        const std::string prefix = ui::plugin_mouth_source("");
+        // Another source clears the plugin, so that "usb" from SteamVR Settings is always the USB camera.
+        apply_setting("/mouth_plugin", source.starts_with(prefix) ? source.substr(prefix.size()) : "",
+                      Origin::Dashboard);
+#if BABBLE_FRUNK_MOUTH
+        apply_setting("/mouth_source", source == "frunk" ? "frunk" : "usb", Origin::Dashboard);
+#endif
+    };
+    auto mouth_choice = [&]() -> std::string {
+        if (!mouth_from_usb())
+            return "frunk";
+        const PluginPackage *p = selected_mouth_plugin();
+        return p ? ui::plugin_mouth_source(p->id) : "usb";
+    };
+    // The camera of the mouth for the session files and the diagnostics.
+    auto mouth_camera_label = [&]() -> std::string {
+        return mouth_from_usb() && mouth_plugin && !mouth_plugin->source.empty() ? ui::plugin_mouth_source(mouth_plugin->id)
+                                                                                 : mouth_label();
+    };
+    auto plugin_on = [&](const PluginPackage &p) {
+        return p.kind == PluginPackage::Kind::Mouth ? mouth_choice() == ui::plugin_mouth_source(p.id) : output_on(p.id);
+    };
+    auto switch_plugin = [&](const std::string &id, bool on) {
+        const PluginPackage *p = find_package(packages, id);
+        if (!p || !p->usable())
+            return;
+        if (p->kind == PluginPackage::Kind::Output)
+            apply_setting("/outputs/" + id, on, Origin::Dashboard);
+        else if (on != plugin_on(*p))   // Without the plugin, the default mouth source of the build tracks the mouth.
+            select_mouth_source(on ? ui::plugin_mouth_source(id) : BABBLE_FRUNK_MOUTH ? "frunk" : "usb");
+    };
+    // Reads the plugin folders again. The new output plugins work without a restart.
+    auto rescan_plugins = [&] {
+        std::vector<PluginPackage> found = find_plugin_packages();
+        // Make each output plugin that does not run again, because its files can be new or gone.
+        for (auto it = sinks.begin(); it != sinks.end();) {
+            if (!it->from_package || it->running) {
+                ++it;
+                continue;
+            }
+            cfg["sinks"][it->name].erase("type");   // The settings stay in "config".
+            it->sink.reset();
+            it = sinks.erase(it);
+        }
+        for (PluginPackage &p : found) {
+            if (!p.usable() || p.kind != PluginPackage::Kind::Output)
+                continue;
+            if (std::any_of(sinks.begin(), sinks.end(),
+                            [&](const SinkEntry &k) { return k.name == p.id && k.from_package; }))
+                continue;   // A plugin that runs keeps its files until it is off.
+            if (!add_output_package(cfg, p))
+                continue;
+            if (auto sink = make_sink(sink_config(p.id), sink_deps(p.id)))
+                sinks.push_back({p.id, std::move(sink), p.id, false, true});
+        }
+        packages = std::move(found);
+        find_status_sinks();
+        route_outputs();
+        LOG.debug("plugins: %zu found", packages.size());
+    };
+    auto remove_plugin = [&](const std::string &id) {
+        const PluginPackage *p = find_package(packages, id);
+        if (!p || !p->removable || (p->usable() && plugin_on(*p)))
+            return;
+        if (cfg.value("mouth_plugin", "") == id)   // The plugin must not start if the user installs it again.
+            apply_setting("/mouth_plugin", "", Origin::Dashboard);
+        // A broken output plugin has no switch, so turn it off here. An output of Babble with the same name stays on.
+        const std::string output = "/outputs/" + id;
+        const auto sink = std::find_if(sinks.begin(), sinks.end(),
+                                       [&](const SinkEntry &k) { return k.output == id || k.name == id; });
+        std::string err;
+        if (sink != sinks.end() && sink->from_package)
+            apply_setting(output, false, Origin::Dashboard);
+        else if (sink == sinks.end() && output_on(id)) {
+            cfg["outputs"][id] = false;
+            if (!save_setting(settings_file, json::json_pointer(output), false, &err))
+                LOG.error("settings: saving %s failed: %s", output.c_str(), err.c_str());
+        }
+        std::error_code ec;
+        std::filesystem::remove_all(p->dir, ec);
+        if (ec)
+            LOG.error("plugin %s: cannot delete %s: %s", id.c_str(), p->dir.c_str(), ec.message().c_str());
+        else
+            LOG.info("plugin %s: deleted %s from the Babble tab", id.c_str(), p->dir.c_str());
+        rescan_plugins();
+    };
+
     // The tracking rate of a source is the number of frames per second that its pipelines processed.
     std::vector<uint64_t> processed_last(pipelines.size(), 0);
     for (size_t i = 0; i < pipelines.size(); i++)
@@ -912,7 +1088,7 @@ int main(int argc, char **argv) {
             o << line << "\n";
         o << "\n== status\n" << (arbiter.state().empty() ? "" : "arbiter " + arbiter.state() + ", ") << "headset "
           << to_string(steamvr.worn()) << ", steamvr " << (steamvr.connected() ? "connected" : "not connected")
-          << ", mouth source " << mouth_label() << "\n";
+          << ", mouth source " << mouth_camera_label() << "\n";
         for (auto &src : sources)
             o << "source " << src.name << ": " << src.src->state_name() << (src.src->tracking() ? "" : " (tracking off)")
               << (src.src->last_error().empty() ? "" : ", last error: " + src.src->last_error()) << "\n";
@@ -920,6 +1096,9 @@ int main(int argc, char **argv) {
             o << "pipeline " << p->name() << ": source " << p->source() << ", " << p->processed() << " frames\n";
         for (auto &k : sinks)
             o << "output " << k.name << (k.output.empty() ? "" : k.running ? " (on)" : " (off)") << "\n";
+        for (const PluginPackage &p : packages)
+            o << "plugin " << p.id << ": " << p.name << " " << p.version << (plugin_on(p) ? " (on)" : " (off)")
+              << (p.usable() ? "" : ", cannot be used: " + p.error) << "\n";
         o << "pc address: " << (cfg.value("pc_address", "").empty() ? "automatic" : cfg.value("pc_address", ""))
           << "\n";
         if (pc_link) {
@@ -1048,7 +1227,7 @@ int main(int argc, char **argv) {
             spec.context["eye_camera_fps"] = eye->camera_fps();
         if (steamvr.display_hz() > 0)
             spec.context["display_hz"] = steamvr.display_hz();
-        spec.context["mouth_source"] = mouth_label();
+        spec.context["mouth_source"] = mouth_camera_label();
         spec.context["eye_rate_divisor"] = cfg["sources"].value("eye", json::object()).value("rate_divisor", 1);
         if (spec.valve_eye)
             eye_server.want(EyeServerClient::Record, true);   // This stays on until the session finishes.
@@ -1180,6 +1359,8 @@ int main(int argc, char **argv) {
                     } else if (si.ssi_signo == SIGHUP) {
                         try {
                             json fresh = load(opt);
+                            if (mouth_plugin)   // The rate of its camera comes from the plugin.
+                                apply_mouth_package(fresh, *mouth_plugin);
                             apply_log_level(fresh);
                             for (auto &s : sources)
                                 for (const char *key : {"process_fps", "rate_divisor", "tracking"}) {
@@ -1190,7 +1371,7 @@ int main(int argc, char **argv) {
                             for (const char *id :
                                  {"/pipelines/eye/openness_source", "/pipelines/gaze/gaze_source",
                                   "/pipelines/gaze/smoothing", "/dashboard/enabled",
-                                  "/mouth_source", "/pc_address"}) {
+                                  "/mouth_plugin", "/mouth_source", "/pc_address"}) {
                                 const json::json_pointer ptr(id);
                                 if (fresh.contains(ptr))
                                     apply_setting(id, fresh[ptr], Origin::Reload);
@@ -1298,8 +1479,18 @@ int main(int argc, char **argv) {
         for (auto &[id, value] : steamvr_settings.poll(cfg, now))
             apply_setting(id, value, Origin::SteamVr);
         if (dashboard->started()) {
-            for (auto &[id, value] : dashboard->take_changes())
-                apply_setting(id, value, Origin::Dashboard);
+            for (auto &[id, value] : dashboard->take_changes()) {
+                if (id.starts_with(ui::kPluginSwitch))
+                    switch_plugin(id.substr(std::string(ui::kPluginSwitch).size()), value.get<bool>());
+                else if (id == "/mouth_source")
+                    select_mouth_source(value.get<std::string>());
+                else
+                    apply_setting(id, value, Origin::Dashboard);
+            }
+            if (const std::string id = dashboard->take_plugin_removal(); !id.empty())
+                remove_plugin(id);
+            if (dashboard->take_plugin_rescan_request())
+                rescan_plugins();
             if (dashboard->take_camera_refresh_request())
                 refresh_usb_cameras();
             if (const int v = dashboard->take_verbose_request(); v >= 0) {
@@ -1370,7 +1561,7 @@ int main(int argc, char **argv) {
             st.visualizer = !visualizer.available() ? ui::AppState::Unavailable
                             : visualizer.running()  ? ui::AppState::Running
                                                     : ui::AppState::Stopped;
-            st.mouth_source = mouth_label();
+            st.mouth_source = mouth_choice();
             st.mouth_source_selectable = BABBLE_FRUNK_MOUTH;
             if (const uint64_t until = log::verbose_until(); until > now)
                 st.verbose_minutes_left = int((until - now) / 60000000000ull) + 1;
@@ -1397,6 +1588,7 @@ int main(int argc, char **argv) {
             // The Outputs page has a row for each output module, and the front page shows the first one that is on.
             st.pc_address = cfg.value("pc_address", "");
             st.output_error = output_error;
+            st.output_error_id = output_error_id;
             int outputs_on = 0;
             std::vector<const SinkEntry *> modules;
             for (const auto &k : sinks)
@@ -1465,6 +1657,9 @@ int main(int argc, char **argv) {
                 } else if (k.running) {
                     m.ok = true;
                     m.status = "Running";
+                } else if (const std::string error = plugin_error("sink", k.name); !error.empty() && output_on(k.output)) {
+                    m.on = true;   // The switch stays on, so that the user can turn it off or try again.
+                    m.status = error;
                 }
                 for (const json &o : mod.value("options", json::array())) {
                     // A key can be a path, such as "config/port" for a setting of a plugin.
@@ -1472,20 +1667,88 @@ int main(int argc, char **argv) {
                     const json::json_pointer at("/" + key);
                     if (key.empty() || !kc.contains(at))
                         continue;
-                    ui::ModuleOption opt;
-                    opt.id = "/sinks/" + k.name + "/" + key;
-                    opt.label = o.value("label", key);
-                    opt.text = o.value("kind", "choice") == "text";
-                    opt.numeric = o.value("numeric", false);
-                    for (const json &v : o.value("values", json::array()))
-                        opt.values.push_back(v.dump());
-                    opt.labels = o.value("labels", std::vector<std::string>{});
-                    opt.value = opt.text && kc[at].is_string() ? kc[at].get<std::string>() : kc[at].dump();
-                    m.options.push_back(std::move(opt));
+                    m.options.push_back(module_option_row(o, "/sinks/" + k.name + "/" + key, kc[at]));
                 }
                 st.outputs.push_back(std::move(m));
             }
             st.link.more = st.link.available ? outputs_on - 1 : 0;
+            st.restart_note = restart_note();
+            st.plugins_dir = PluginLibrary::user_dir().string();
+            {
+                const PluginPackage *p = selected_mouth_plugin();
+                st.usb_camera = usb_source && !(p && !p->source.empty());
+            }
+            const bool plugin_runs = mouth_plugin && mouth_choice() == ui::plugin_mouth_source(mouth_plugin->id);
+            for (const PluginPackage &p : packages) {
+                ui::PluginRow row;
+                row.id = p.id;
+                row.label = p.name;
+                row.short_label = p.short_name;
+                row.version = p.version;
+                row.hint = p.description;
+                row.mouth = p.kind == PluginPackage::Kind::Mouth;
+                row.broken = !p.usable();
+                row.on = !row.broken && plugin_on(p);
+                row.removable = p.removable;
+                row.status = "Off";
+                if (row.broken) {
+                    row.health = ui::Health::Fault;
+                    row.status = p.error;
+                } else if (!row.mouth) {
+                    for (const ui::OutputModule &m : st.outputs)
+                        if (m.id == p.id) {
+                            row.options = m.options;
+                            if (m.on) {
+                                row.health = m.ok ? ui::Health::Working : ui::Health::Fault;
+                                row.status = m.status;
+                            }
+                        }
+                } else {
+                    const json values = plugin_settings(p);
+                    for (const json &o : p.options)
+                        row.options.push_back(module_option_row(o, "/plugins/" + p.id + "/" + o["id"].get<std::string>(),
+                                                                values[o["id"].get<std::string>()]));
+                    if (row.on && !plugin_runs) {
+                        row.health = ui::Health::Starting;
+                        row.status = "Starts after a restart";
+                    } else if (row.on) {
+                        const ui::FeedStatus f = feed_status("face");
+                        const std::string source_error = p.source.empty() ? "" : plugin_error("source", "face"),
+                                          model_error = p.model.empty() ? "" : plugin_error("pipeline", "face");
+                        const ITrackingSource *src = nullptr;
+                        for (const auto &s : sources)
+                            if (s.name == "face")
+                                src = s.src.get();
+                        ui::PluginRow::Part camera{"Camera", "Tracking", ui::Health::Working};
+                        if (!source_error.empty() || !src)
+                            camera = {"Camera", source_error.empty() ? "Turned off" : source_error, ui::Health::Fault};
+                        else if (!f.tracking)
+                            camera = {"Camera", "Mouth tracking is off", ui::Health::Off};
+                        else if (f.health == ui::Health::Fault)
+                            camera = {"Camera", f.detail.empty() ? "Not working" : f.detail, ui::Health::Fault};
+                        else if (f.health == ui::Health::Paused)
+                            camera = {"Camera", "Ready. Starts when you wear the headset.", ui::Health::Paused};
+                        else if (!src->streaming())
+                            camera = {"Camera", src->state_name() == std::string("Waiting") ? "Not connected" : "Starting",
+                                      ui::Health::Starting};
+                        ui::PluginRow::Part model{"Model", "Ready", camera.health};
+                        if (!model_error.empty())
+                            model = {"Model", model_error, ui::Health::Fault};
+                        else if (f.health == ui::Health::Working)
+                            model.status = std::to_string(std::lround(f.hz)) + " frames per second";
+                        const auto &worst = model.health == ui::Health::Fault ? model : camera;
+                        row.health = worst.health;
+                        row.status = &worst == &camera && f.health == ui::Health::Working
+                                         ? "Tracking · " + std::to_string(std::lround(f.hz)) + " Hz" : worst.status;
+                        row.parts = {camera, model};
+                        if (worst.health == ui::Health::Fault) {   // The front page shows the cause too.
+                            st.mouth.health = ui::Health::Fault;
+                            st.mouth.detail = worst.status;
+                        }
+                    }
+                }
+                st.plugins.push_back(std::move(row));
+            }
             {
                 using S = capture::AppInstaller::State;
                 using R = ui::CaptureRow::State;

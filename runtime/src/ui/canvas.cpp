@@ -22,7 +22,7 @@ float round_box_sdf(float px, float py, Rect r, float radius) {
 
 }
 
-Canvas::Canvas(int w, int h) : w_(w), h_(h), px_(size_t(w) * h * 4) {}
+Canvas::Canvas(int w, int h) : w_(w), h_(h), clip1_(h), px_(size_t(w) * h * 4) {}
 
 void Canvas::clear(Color c) {
     const size_t row = size_t(w_) * 4;
@@ -37,7 +37,7 @@ void Canvas::clear(Color c) {
 }
 
 void Canvas::blend(int x, int y, Color c, float coverage) {
-    if (x < 0 || y < 0 || x >= w_ || y >= h_ || coverage <= 0)
+    if (x < 0 || y < clip0_ || x >= w_ || y >= clip1_ || coverage <= 0)
         return;
     put(&px_[(size_t(y) * w_ + x) * 4], c, int(std::min(coverage, 1.f) * c.a + 0.5f));
 }

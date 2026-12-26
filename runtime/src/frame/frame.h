@@ -8,7 +8,8 @@ namespace babble {
 
 enum class PixelFormat { Gray8, Bayer8 /* The runtime treats raw Bayer as gray. */ };
 
-enum class FrameOrigin { MouthL, MouthR, EyeL, EyeR, Face };   // Face is an external mono face tracker.
+// Face is an external face tracker, and FaceR is its right view if it has two views.
+enum class FrameOrigin { MouthL, MouthR, EyeL, EyeR, Face, FaceR };
 
 inline const char *to_string(FrameOrigin o) {
     switch (o) {
@@ -17,6 +18,7 @@ inline const char *to_string(FrameOrigin o) {
     case FrameOrigin::EyeL: return "eyeL";
     case FrameOrigin::EyeR: return "eyeR";
     case FrameOrigin::Face: return "face";
+    case FrameOrigin::FaceR: return "faceR";
     }
     return "?";
 }

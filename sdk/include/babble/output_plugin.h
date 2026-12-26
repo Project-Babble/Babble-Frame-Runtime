@@ -1,18 +1,15 @@
-/* This plain C header is the full ABI (version 1) for an output plugin,
+/* This plain C header is the ABI (version 1) for an output plugin,
  * which is a shared library that the runtime loads to send tracked values. */
 #ifndef BABBLE_OUTPUT_PLUGIN_H
 #define BABBLE_OUTPUT_PLUGIN_H
 
-#include <stdint.h>
+#include <babble/plugin_common.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #define BABBLE_OUTPUT_ABI 1
-
-/* Log levels for babble_host_v1.log. */
-enum { BABBLE_LOG_DEBUG = 0, BABBLE_LOG_INFO = 1, BABBLE_LOG_WARN = 2, BABBLE_LOG_ERROR = 3 };
 
 /* The runtime gives this function table to a plugin,
  * and you can call each function from any thread between create() and destroy(). */
@@ -54,12 +51,6 @@ typedef struct babble_output_v1 {
 /* A plugin exports only this function, which the runtime calls one time after dlopen. */
 typedef const babble_output_v1 *(*babble_output_plugin_v1_fn)(void);
 #define BABBLE_OUTPUT_PLUGIN_ENTRY "babble_output_plugin_v1"
-
-#if defined(__GNUC__)
-#define BABBLE_PLUGIN_EXPORT __attribute__((visibility("default")))
-#else
-#define BABBLE_PLUGIN_EXPORT
-#endif
 
 #ifdef __cplusplus
 }

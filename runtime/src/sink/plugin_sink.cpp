@@ -2,6 +2,7 @@
 
 #include "core/log.h"
 #include "core/paths.h"
+#include "core/plugin_library.h"
 #include "state/expression_state.h"
 
 #include <chrono>
@@ -14,13 +15,9 @@ const babble::log::Logger LOG("plugin");
 
 namespace babble {
 
-std::filesystem::path PluginSink::plugin_dir() { return paths::exe_path().parent_path() / "plugins"; }
-
 PluginSink::PluginSink(const nlohmann::json &cfg, SinkDeps deps)
     : name_(deps.name), cfg_(cfg), state_(deps.state) {
-    const std::string lib = cfg.value("library", "");
-    library_ = lib.find('/') == std::string::npos && !lib.ends_with(".so") ? plugin_dir() / ("lib" + lib + ".so")
-                                                                            : std::filesystem::path(lib);
+    library_ = PluginLibrary::resolve(cfg.value("library", ""));
     std::error_code ec;
     const auto dir = paths::state_dir() / "plugins" / name_;
     std::filesystem::create_directories(dir, ec);
@@ -47,15 +44,19 @@ bool PluginSink::start() {
         LOG.error("sink %s: plugin needs a \"library\"", name_.c_str());
         return false;
     }
-    handle_ = dlopen(library_.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!handle_)   // A second start uses the library that is loaded.
+        handle_ = dlopen(library_.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!handle_) {
-        LOG.error("sink %s: cannot load %s: %s", name_.c_str(), library_.c_str(), dlerror());
+        const char *why = dlerror();
+        LOG.error("sink %s: cannot load %s: %s", name_.c_str(), library_.c_str(), why ? why : "unknown error");
+        set_plugin_error("sink", name_, std::string("Cannot load: ") + (why ? why : "unknown error"));
         return false;
     }
     auto entry = reinterpret_cast<babble_output_plugin_v1_fn>(dlsym(handle_, BABBLE_OUTPUT_PLUGIN_ENTRY));
     api_ = entry ? entry() : nullptr;
     if (!api_ || api_->abi != BABBLE_OUTPUT_ABI || !api_->create || !api_->start || !api_->stop || !api_->destroy) {
         LOG.error("sink %s: %s is not an ABI %d output plugin", name_.c_str(), library_.c_str(), BABBLE_OUTPUT_ABI);
+        set_plugin_error("sink", name_, "Made for another version of Babble");
         api_ = nullptr;
         return false;
     }
@@ -63,15 +64,18 @@ bool PluginSink::start() {
     instance_ = api_->create(&host_, name_.c_str(), config.c_str());
     if (!instance_) {
         LOG.error("sink %s: plugin %s refused its config", name_.c_str(), api_->name ? api_->name : "?");
+        set_plugin_error("sink", name_, "Did not accept its settings");
         return false;
     }
     if (api_->start(instance_) != 0) {
         LOG.error("sink %s: plugin %s failed to start", name_.c_str(), api_->name ? api_->name : "?");
+        set_plugin_error("sink", name_, "Did not start. See the log.");
         api_->destroy(instance_);
         instance_ = nullptr;
         return false;
     }
     started_ = true;
+    set_plugin_error("sink", name_, "");
     LOG.info("sink %s: plugin %s %s loaded from %s", name_.c_str(), api_->name ? api_->name : "?",
              api_->version ? api_->version : "", library_.c_str());
     return true;

@@ -86,6 +86,26 @@ struct OutputModule {
     bool operator==(const OutputModule &) const = default;
 };
 
+// One plugin on the Plugins page.
+struct PluginRow {
+    // One part of a plugin on its own page, such as its camera.
+    struct Part {
+        std::string label{}, status{};
+        Health health = Health::Off;
+        bool operator==(const Part &) const = default;
+    };
+    std::string id{}, label{}, short_label{}, version{}, hint{};
+    bool mouth = false;       // True for a mouth plugin, and false for an output plugin.
+    bool on = false;
+    bool broken = false;      // True if the user cannot turn it on. The status then has the reason.
+    bool removable = false;   // True if the page can delete the files of the plugin.
+    Health health = Health::Off;
+    std::string status{};
+    std::vector<Part> parts{};
+    std::vector<ModuleOption> options{};
+    bool operator==(const PluginRow &) const = default;
+};
+
 // A USB camera that the mouth can use.
 struct UsbCamera {
     UsbCamera() = default;
@@ -161,7 +181,7 @@ struct Status {
     AppState visualizer = AppState::Unavailable;   // Unavailable hides the button.
     std::array<EyeReading, 2> eyes{};              // Index 0 is the left eye and index 1 is the right eye.
     LinkReading link{};
-    // The mouth source is "frunk" or "usb", and camera "" means automatic.
+    // The mouth source is "frunk", "usb" or "plugin:<id>", and camera "" means automatic.
     std::string mouth_source = "frunk";
     bool mouth_source_selectable = true;   // False hides the Frunk/USB row because the USB camera is the only mouth.
     std::vector<UsbCamera> cameras{};
@@ -177,7 +197,16 @@ struct Status {
     // The data for the Outputs page, where pc_address "" means automatic.
     std::vector<OutputModule> outputs{};
     std::string pc_address{}, output_error{};
+    std::string output_error_id{};   // The id of the setting that the error is about.
+    // The data for the Plugins page. The note tells which change waits for a restart, or is empty.
+    std::vector<PluginRow> plugins{};
+    std::string restart_note{};
+    std::string plugins_dir{};   // The folder for new plugins. If it is empty, Settings has no Plugins row.
+    bool usb_camera = true;      // False hides the USB camera row of the mouth page.
 };
+
+// The mouth source value of a plugin.
+inline std::string plugin_mouth_source(const std::string &id) { return "plugin:" + id; }
 
 // A user setting that shows as a row of choices or as a switch, where id is its JSON pointer in the config.
 // The page that a setting shows on.
@@ -207,7 +236,7 @@ public:
     static constexpr int kWidth = 1200, kHeight = 750, kThumb = 128;
     enum class Page {
         Home, Settings, Cameras, Diagnostics, Outputs, Eye, EyeSources, EyeModifiers, Mouth, CameraOptions,
-        CameraResolution
+        CameraResolution, Plugins, Plugin
     };
 
     bool load_fonts(const std::filesystem::path &dir);   // Loads NotoSans-Regular.ttf and NotoSans-Medium.ttf.
@@ -223,7 +252,7 @@ public:
         std::optional<std::pair<size_t, bool>> toggle;      // The feed index and the tracking on/off value.
         bool visualizer = false;                            // Start or stop the visualizer.
         bool restart = false;                               // Restart the runtime after confirmation.
-        std::optional<std::string> mouth_source;            // The value is "frunk" or "usb".
+        std::optional<std::string> mouth_source;            // The value is a mouth source of Status.
         std::optional<std::string> camera;                  // A UsbCamera id, or "" for automatic.
         bool refresh_cameras = false;
         std::optional<bool> verbose;                        // Turn verbose logging on for a time or off.
@@ -236,6 +265,9 @@ public:
         // A choice on the Outputs page as a setting id and the new value as JSON text.
         std::optional<std::pair<std::string, std::string>> output_setting;
         std::optional<std::string> edit_text;   // The id of the text setting to type in with the keyboard.
+        std::optional<std::pair<std::string, bool>> plugin_switch;   // The plugin id and the new on/off value.
+        std::optional<std::string> remove_plugin;                    // The id of the plugin to delete.
+        bool rescan_plugins = false;
     };
     // Finds the element at p in the last render.
     ClickResult click(Point p);
@@ -247,11 +279,24 @@ public:
     // Returns true while the update pill waits for a second click to restart SteamVR.
     bool update_armed(uint64_t now_ns) const { return now_ns < update_armed_until_ns_; }
 
+    // Returns true while the Remove button of a plugin waits for a second click.
+    bool remove_armed(uint64_t now_ns) const { return now_ns < remove_armed_until_ns_; }
+
+    // Scrolls the list of the page by wheel steps, where a step above 0 goes up.
+    void scroll(float steps);
+    // Moves the list closer to the place where the steps put it. Returns true if the page must draw again.
+    bool animate_scroll(uint64_t now_ns);
+
     Page page() const { return page_; }
-    void set_page(Page p) { page_ = p; }
+    void set_page(Page p) {
+        page_ = p;
+        scroll_[size_t(p)] = {};
+    }
     // The camera that the camera options pages show.
     const std::string &options_camera() const { return options_camera_; }
     void set_options_camera(const std::string &id) { options_camera_ = id; }
+    // The plugin that the plugin page shows.
+    void set_shown_plugin(const std::string &id) { shown_plugin_ = id; }
 
 private:
     struct Hit {
@@ -259,7 +304,7 @@ private:
             Cog, Back, Option, Toggle, Visualizer, Restart, MouthSource, OpenCameras, Camera, Refresh,
             OpenDiagnostics, Verbose, WriteDiagnostics, CapturePrimary, CaptureRemove, Update, OpenOutputs,
             OutputSetting, EditText, OpenEye, OpenMouth, OpenCameraOptions, OpenResolution, OpenEyeSources,
-            OpenEyeModifiers
+            OpenEyeModifiers, OpenPlugins, OpenPlugin, PluginSwitch, RemovePlugin, RescanPlugins
         } kind;
         Rect rect;
         size_t choice = 0;   // The choice index for Option, or the feed index for Toggle.
@@ -267,6 +312,10 @@ private:
         std::string text{};  // The value for MouthSource, the camera id for Camera, or the setting id.
         std::string json{};  // The new value as JSON text for OutputSetting.
     };
+    // Starts a list between top and bottom that scrolls if the content is higher, and returns the y of its content.
+    // Until end_list(), all that the page draws is cut off at the edges of the list, and also the hits.
+    float begin_list(Canvas &c, float top, float bottom, float content_h);
+    void end_list(Canvas &c);
     void render_home(Canvas &c, const Status &s);
     void render_settings(Canvas &c, const std::vector<Choice> &choices, const Status &s);
     void render_eye_page(Canvas &c, const std::vector<Choice> &choices, const Status &s);
@@ -279,6 +328,14 @@ private:
     void render_camera_resolution(Canvas &c, const Status &s);
     void render_diagnostics(Canvas &c, const std::vector<Choice> &choices, const Status &s);
     void render_outputs(Canvas &c, const Status &s);
+    void render_plugins(Canvas &c, const Status &s);
+    void render_plugin(Canvas &c, const Status &s);
+    // Draws the button that restarts the runtime for a change that waits, with the note under the title of the page.
+    void render_apply_button(Canvas &c, const Status &s);
+    void render_status_line(Canvas &c, float x, float baseline, Health health, const std::string &text, float max_w);
+    // Draws the control of one setting with its right edge at right, and returns its left edge.
+    float render_module_option(Canvas &c, float right, float y, const ModuleOption &o);
+    void hit_setting(const Rect &r, const std::string &id, const std::string &json);
     // Draws a text setting as a button with its value, and returns its left edge.
     float render_text_field(Canvas &c, float right, float y, const std::string &id, const std::string &shown);
     void render_switch_row(Canvas &c, float y, size_t index, const Choice &ch, float row_h = 124);
@@ -313,7 +370,17 @@ private:
     std::string fit(const Font &f, const std::string &text, float px, float max_w) const;
 
     Page page_ = Page::Home;
+    struct Scroll {
+        float y = 0, target = 0;   // The pixels above the top of the list, now and at the end of the movement.
+    };
+    std::array<Scroll, size_t(Page::Plugin) + 1> scroll_{};   // One for each page, so that Back finds its place again.
+    float scroll_max_ = 0;            // The limit for the list of the last render, or 0 if it does not scroll.
+    uint64_t scroll_at_ns_ = 0;       // The time of the last movement step, or 0 if the list does not move.
+    std::optional<Rect> list_;        // The area of the list while a page draws it.
+    size_t list_hits_ = 0;            // The number of hits before the list.
     std::string options_camera_;   // The id of the camera on the camera options pages.
+    std::string shown_plugin_;
+    uint64_t remove_armed_until_ns_ = 0;    // The end of the confirmation time for the Remove button.
     uint64_t restart_armed_until_ns_ = 0;   // The end of the confirmation time for the restart button.
     uint64_t update_armed_until_ns_ = 0;    // The end of the confirmation time for the update pill.
     Font regular_, medium_;

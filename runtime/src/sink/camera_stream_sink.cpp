@@ -169,7 +169,8 @@ std::optional<camera_stream::View> view_of(FrameOrigin o) {
     switch (o) {
     case FrameOrigin::MouthL: return camera_stream::FaceL;
     case FrameOrigin::MouthR: return camera_stream::FaceR;
-    case FrameOrigin::Face: return camera_stream::FaceL;   // A USB face tracker has only one view.
+    case FrameOrigin::Face: return camera_stream::FaceL;   // A USB face tracker has only this view.
+    case FrameOrigin::FaceR: return camera_stream::FaceR;
     case FrameOrigin::EyeL: return camera_stream::EyeL;
     case FrameOrigin::EyeR: return camera_stream::EyeR;
     }

@@ -21,6 +21,8 @@ so a problem in the runtime never affects SteamVR.
 - **Outputs:**
   - OSC in the Baballonia format for VRCFaceTracking.
   - A plugin interface for other outputs.
+- **Tracking plugins:** other cameras and models can be [added as plugins](sdk/tracking-plugins.md). The
+  [Plugins page](sdk/plugin-packages.md) of the Babble tab turns them on and off.
 - **Dataset capture:** an optional guided recording app, installed from the overlay's Diagnostics page. 
 
 Work in progress. The mouth and eye models are prototypes; the runtime keeps models swappable so better ones can be

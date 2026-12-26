@@ -5,6 +5,7 @@
 #include "model/babble_eye.h"
 #include "model/babble_mono_face.h"
 #include "model/null_pipeline.h"
+#include "model/plugin_pipeline.h"
 #include "model/steamvr_gaze.h"
 #include "sink/sink.h"
 #if BABBLE_FRUNK_MOUTH
@@ -36,6 +37,8 @@ std::unique_ptr<IPipeline> make_pipeline(const nlohmann::json &cfg, PipelineDeps
         return std::make_unique<BabbleEye>(cfg, std::move(deps));
     if (type == "steamvr_gaze")
         return std::make_unique<SteamVrGaze>(cfg, std::move(deps));
+    if (type == "plugin")
+        return std::make_unique<PluginPipeline>(cfg, std::move(deps));
     if (type == "null")
         return std::make_unique<NullPipeline>(cfg, std::move(deps));
     LOG.error("pipeline %s: unknown type '%s'", deps.name.c_str(), type.c_str());
@@ -97,6 +100,11 @@ void PipelineBase::publish(std::span<const std::pair<SignalId, Signal>> updates)
     std::lock_guard lock(publish_mutex_);
     if (!held_)
         deps_.state.update(updates);
+}
+
+bool PipelineBase::held() {
+    std::lock_guard lock(publish_mutex_);
+    return held_ != 0;
 }
 
 void PipelineBase::start() {

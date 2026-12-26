@@ -76,7 +76,9 @@ void Dashboard::set_status(const Status &s) {
         s.log_file != status_.log_file || s.choice_hints != status_.choice_hints || s.capture != status_.capture ||
         s.update != status_.update || s.link.native != status_.link.native || s.link.osc != status_.link.osc ||
         s.link.more != status_.link.more || s.outputs != status_.outputs || s.pc_address != status_.pc_address ||
-        s.output_error != status_.output_error || s.cameras != status_.cameras)
+        s.output_error != status_.output_error || s.output_error_id != status_.output_error_id || s.cameras != status_.cameras || s.plugins != status_.plugins ||
+        s.restart_note != status_.restart_note || s.plugins_dir != status_.plugins_dir ||
+        s.usb_camera != status_.usb_camera)
         dirty_ = true;
     status_ = s;
 }
@@ -114,6 +116,10 @@ void Dashboard::apply_output_setting(const std::string &id, const nlohmann::json
             if (o.id == id)
                 o.value = o.text ? (value.is_string() ? value.get<std::string>() : value.dump()) : value.dump();
     }
+    for (PluginRow &p : status_.plugins)
+        for (ModuleOption &o : p.options)
+            if (o.id == id)
+                o.value = o.text ? (value.is_string() ? value.get<std::string>() : value.dump()) : value.dump();
     if (id == "/pc_address" && value.is_string())
         status_.pc_address = value.get<std::string>();
     for (UsbCamera &cam : status_.cameras) {
@@ -146,6 +152,13 @@ void Dashboard::open_keyboard(const std::string &id) {
                     current = o.value;
                     numeric = o.numeric;
                 }
+        for (const PluginRow &p : status_.plugins)
+            for (const ModuleOption &o : p.options)
+                if (o.id == id) {
+                    label = p.label + " " + o.label;
+                    current = o.value;
+                    numeric = o.numeric;
+                }
     }
     vr::EVROverlayError err = vr::VROverlayError_None;
     vr_->with_vr([&] {
@@ -164,6 +177,11 @@ void Dashboard::open_keyboard(const std::string &id) {
 std::vector<std::pair<std::string, nlohmann::json>> Dashboard::take_changes() {
     std::lock_guard<std::mutex> lock(mutex_);
     return std::exchange(changes_, {});
+}
+
+std::string Dashboard::take_plugin_removal() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::exchange(plugin_removal_, {});
 }
 
 bool Dashboard::create_overlays() {
@@ -185,6 +203,7 @@ bool Dashboard::create_overlays() {
         ov->SetOverlayInputMethod(main, vr::VROverlayInputMethod_Mouse);
         vr::HmdVector2_t scale{float(DashboardView::kWidth), float(DashboardView::kHeight)};
         ov->SetOverlayMouseScale(main, &scale);
+        ov->SetOverlayFlag(main, vr::VROverlayFlags_SendVRDiscreteScrollEvents, true);   // The thumbstick scrolls lists.
         main_ = main;
         thumb_ = thumb;
         visible_ = ov->IsOverlayVisible(main);
@@ -326,6 +345,9 @@ void Dashboard::run() {
                     if (ev.data.mouse.button == vr::VRMouseButton_Left)
                         clicks.push_back({ev.data.mouse.x, DashboardView::kHeight - ev.data.mouse.y});
                     break;
+                case vr::VREvent_ScrollDiscrete:
+                    view_.scroll(ev.data.scroll.ydelta);
+                    break;
                 case vr::VREvent_FocusLeave:
                     pointer_.reset();
                     break;
@@ -392,12 +414,23 @@ void Dashboard::run() {
                 capture_request_ = int(r.capture);
             if (r.update)
                 update_request_ = true;
+            if (r.rescan_plugins)
+                plugin_rescan_request_ = true;
             std::lock_guard<std::mutex> lock(mutex_);
             // Show string settings immediately, and let the main thread apply them.
             if (r.mouth_source && *r.mouth_source != status_.mouth_source) {
                 status_.mouth_source = *r.mouth_source;
                 changes_.emplace_back("/mouth_source", *r.mouth_source);
             }
+            if (r.plugin_switch) {
+                for (PluginRow &p : status_.plugins)
+                    if (p.id == r.plugin_switch->first)
+                        p.on = r.plugin_switch->second;
+                // The main thread changes this into the settings that the kind of the plugin uses.
+                changes_.emplace_back(kPluginSwitch + r.plugin_switch->first, r.plugin_switch->second);
+            }
+            if (r.remove_plugin)
+                plugin_removal_ = *r.remove_plugin;
             if (r.output_setting) {
                 try {
                     apply_output_setting(r.output_setting->first, nlohmann::json::parse(r.output_setting->second));
@@ -434,10 +467,12 @@ void Dashboard::run() {
 
         // Draw again only when something visible changed.
         if (visible_) {
+            redraw |= view_.animate_scroll(mono_ns());
             const int hover = view_.hit_at(pointer_);
             redraw |= hover != hover_;
             // The armed state of the restart button stops after a time without a click.
-            const bool armed = view_.restart_armed(mono_ns()) || view_.update_armed(mono_ns());
+            const bool armed = view_.restart_armed(mono_ns()) || view_.update_armed(mono_ns()) ||
+                               view_.remove_armed(mono_ns());
             redraw |= armed != drawn_restart_armed_;
             drawn_restart_armed_ = armed;
             // Draw the eye panel again when a value visibly changed, at a maximum of about 30 times a second.

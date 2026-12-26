@@ -7,6 +7,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <set>
 
 using namespace babble;
@@ -28,6 +29,11 @@ FeedStatus on(Health h, double hz = 0) {
     f.hz = hz;
     f.available = true;
     return f;
+}
+
+// Runs the scroll movement of a list to its end.
+void settle(DashboardView &view) {
+    for (uint64_t t = 1'000'000'000; view.animate_scroll(t); t += 16'000'000) {}
 }
 
 // Gives the centre of the cog at the position where the view puts it.
@@ -709,4 +715,254 @@ TEST_CASE("a choice sends whole numbers as integers, so integer-only settings ac
     text.text_values = {"independent", "combined"};
     text.value = 1;
     CHECK(choice_setting(text) == "combined");
+}
+
+TEST_CASE("the mouth page offers each mouth plugin that works") {
+    DashboardView view;
+    REQUIRE(view.load_fonts(kFonts));
+    Canvas c(DashboardView::kWidth, DashboardView::kHeight);
+    Status s{true, Worn::Yes, on(Health::Working, 120), on(Health::Working, 90)};
+    PluginRow mine{.id = "mine", .label = "My Tracker", .short_label = "Mine", .mouth = true};
+    PluginRow broken = mine, out = mine;
+    broken.id = "broken";
+    broken.broken = true;
+    out.id = "out";
+    out.mouth = false;
+    s.plugins = {mine, broken, out};
+    view.set_page(DashboardView::Page::Mouth);
+    const float right = DashboardView::kWidth - 56.f - 16 - 4, y = 284 + 62;
+
+    view.render(c, s, rates(), std::nullopt);
+    CHECK(view.click({right - 80, y}).mouth_source == "plugin:mine");
+    CHECK(view.click({right - 240, y}).mouth_source == "usb");
+    CHECK(view.click({right - 400, y}).mouth_source == "frunk");
+
+    // A release build has only the USB camera and the plugins.
+    s.mouth_source_selectable = false;
+    s.mouth_source = "usb";
+    view.render(c, s, rates(), std::nullopt);
+    CHECK(view.click({right - 240, y}).mouth_source == "usb");
+    CHECK_FALSE(view.click({right - 400, y}).mouth_source);
+
+    // The camera row is not there when the plugin brings its own camera.
+    s.mouth_source = "plugin:mine";
+    s.usb_camera = false;
+    view.render(c, s, rates(), std::nullopt);
+    CHECK_FALSE(view.click({600, 408 + 44}).refresh_cameras);
+    CHECK(view.page() == DashboardView::Page::Mouth);
+}
+
+TEST_CASE("the Plugins page switches, opens, removes and rescans plugins") {
+    DashboardView view;
+    REQUIRE(view.load_fonts(kFonts));
+    Canvas c(DashboardView::kWidth, DashboardView::kHeight);
+    Status s{true, Worn::Yes, on(Health::Working, 120), on(Health::Working, 90)};
+    s.plugins_dir = "/plugins";
+    auto render = [&] { view.render(c, s, rates(), std::nullopt); };
+    const float W = DashboardView::kWidth, H = DashboardView::kHeight;
+
+    // Settings has the row under Eye and Mouth, and opens the page with a new search.
+    view.set_page(DashboardView::Page::Settings);
+    render();
+    for (float y = 170; y < 620 && view.page() == DashboardView::Page::Settings; y += 20) {
+        DashboardView::ClickResult r = view.click({300, y});
+        if (view.page() == DashboardView::Page::Plugins)
+            CHECK(r.rescan_plugins);
+        else if (view.page() != DashboardView::Page::Settings) {
+            view.set_page(DashboardView::Page::Settings);
+            render();
+        }
+    }
+    REQUIRE(view.page() == DashboardView::Page::Plugins);
+    render();   // The empty page must draw too.
+    CHECK(view.click({W - 56 - 40, 74}).rescan_plugins);
+
+    PluginRow a{.id = "a", .label = "A", .version = "1.0", .removable = true, .status = "Off"};
+    a.options = {{.id = "/plugins/a/gain", .label = "Gain", .values = {"1", "2"}, .labels = {"Low", "High"}, .value = "1"}};
+    PluginRow bad = a;
+    bad.id = "bad";
+    bad.broken = true;
+    s.plugins = {a, bad};
+    render();
+    auto r = view.click({W - 56 - 16 - 46, 160 + 55});
+    REQUIRE(r.plugin_switch);
+    CHECK(*r.plugin_switch == std::make_pair(std::string("a"), true));
+    // A broken plugin has no switch, so a click there opens its page.
+    CHECK_FALSE(view.click({W - 56 - 16 - 46, 270 + 55}).plugin_switch);
+    CHECK(view.page() == DashboardView::Page::Plugin);
+    render();
+    view.click({60, 70});
+    CHECK(view.page() == DashboardView::Page::Plugins);
+
+    render();
+    CHECK_FALSE(view.click({300, 160 + 55}).plugin_switch);
+    REQUIRE(view.page() == DashboardView::Page::Plugin);
+    render();
+    r = view.click({W - 56 - 16 - 4 - 48, 160 + 116 + 58});   // The second row, after the status.
+    REQUIRE(r.output_setting);
+    CHECK(r.output_setting->first == "/plugins/a/gain");
+    CHECK(r.output_setting->second == "2");
+
+    const Point remove{W - 56 - 40, H - 116 + 32};
+    CHECK_FALSE(view.click(remove).remove_plugin);
+    CHECK(view.remove_armed(mono_ns()));
+    render();
+    CHECK(view.click(remove).remove_plugin == "a");
+    CHECK_FALSE(view.remove_armed(mono_ns()));
+
+    // The button is not there while the plugin is on or came with Babble.
+    s.plugins[0].on = true;
+    render();
+    CHECK_FALSE(view.click(remove).redraw);
+    s.plugins[0].on = false;
+    s.plugins[0].removable = false;
+    render();
+    CHECK_FALSE(view.click(remove).redraw);
+
+    // Settings that do not fit are in the lower part of the list, with the link row at the end.
+    s.plugins[0].options.assign(8, a.options[0]);
+    for (size_t i = 0; i < 8; i++)
+        s.plugins[0].options[i].id = "/o" + std::to_string(i);
+    std::set<std::string> seen;
+    auto scan = [&] {
+        bool link = false;
+        for (float y = 165; y < 632; y += 20) {
+            if (auto k = view.click({W - 56 - 16 - 4 - 48, y}); k.output_setting)
+                seen.insert(k.output_setting->first);
+            if (view.page() == DashboardView::Page::Outputs) {
+                link = true;
+                view.set_page(DashboardView::Page::Plugin);   // This also scrolls to the top.
+                break;
+            }
+        }
+        return link;
+    };
+    render();
+    CHECK_FALSE(scan());
+    CHECK(seen.size() < 8);
+    view.scroll(-20);
+    settle(view);
+    render();
+    CHECK(scan());
+    CHECK(seen.size() == 8);
+
+    // A change that waits puts the restart button in the place of the switch.
+    s.restart_note = "Restart to use A";
+    render();
+    CHECK_FALSE(view.click({W - 56 - 40, 74}).restart);
+    render();
+    CHECK(view.click({W - 56 - 40, 74}).restart);
+
+    // The page of a plugin that is gone goes back to the list.
+    s.restart_note.clear();
+    s.plugins.assign(6, a);
+    for (size_t i = 0; i < s.plugins.size(); i++)
+        s.plugins[i].id = "p" + std::to_string(i);
+    render();
+    CHECK(view.page() == DashboardView::Page::Plugins);
+    render();
+    const Point top_switch{W - 56 - 16 - 46, 160 + 55}, top_row{300, 160 + 55};
+    CHECK(view.click(top_switch).plugin_switch->first == "p0");
+    view.scroll(-1.1f);   // One row of 110 px.
+    settle(view);
+    render();
+    CHECK(view.click(top_switch).plugin_switch->first == "p1");
+
+    // Back keeps the place in the list, and the page of the plugin starts at its top.
+    view.click(top_row);
+    REQUIRE(view.page() == DashboardView::Page::Plugin);
+    render();
+    view.click({60, 70});
+    render();
+    CHECK(view.click(top_switch).plugin_switch->first == "p1");
+
+    // A shorter list moves up, so that it does not end above the bottom.
+    s.plugins.resize(2);
+    render();
+    CHECK(view.click(top_switch).plugin_switch->first == "p0");
+}
+
+TEST_CASE("a list scrolls smoothly, stops at its ends and is cut off at its edges") {
+    DashboardView view;
+    REQUIRE(view.load_fonts(kFonts));
+    Canvas c(DashboardView::kWidth, DashboardView::kHeight);
+    Status s{true, Worn::Yes, on(Health::Working, 120), on(Health::Working, 90)};
+    for (int i = 0; i < 12; i++)
+        s.cameras.push_back({"cam" + std::to_string(i), "Camera", "detail"});
+    view.set_page(DashboardView::Page::Cameras);
+    auto render = [&](std::optional<Point> p = std::nullopt) { view.render(c, s, {}, p); };
+    render();
+    const std::vector<uint8_t> at_top(c.data(), c.data() + size_t(c.width()) * c.height() * 4);
+
+    // Nothing moves at the top. A step down moves in small parts over some frames.
+    view.scroll(3);
+    CHECK_FALSE(view.animate_scroll(1'000'000'000));
+    view.scroll(-1);
+    CHECK(view.animate_scroll(2'000'000'000));
+    int frames = 1;
+    while (view.animate_scroll(2'000'000'000 + uint64_t(frames) * 16'000'000) && frames < 200)
+        frames++;
+    CHECK(frames > 5);
+    CHECK(frames < 40);
+    render();
+
+    // The pixels above and below the list stay the same while its rows move. The list goes from y 150 to y 632.
+    const size_t row = size_t(c.width()) * 4;
+    CHECK(std::equal(at_top.begin(), at_top.begin() + 150 * row, c.data()));
+    CHECK(std::equal(at_top.begin() + 632 * row, at_top.end(), c.data() + 632 * row));
+    CHECK_FALSE(std::equal(at_top.begin(), at_top.end(), c.data()));
+
+    // The hidden part of a row gets no clicks and no hover.
+    for (float y = 113; y < 150; y += 3) {
+        CHECK_FALSE(view.click({600, y}).camera);
+        CHECK(view.hit_at(Point{600, y}) == -1);
+    }
+    for (float y = 632; y < 750; y += 3)
+        CHECK_FALSE(view.click({600, y}).camera);
+
+    // The last camera is at the end, and more steps change nothing.
+    view.scroll(-100);
+    view.scroll(NAN);
+    settle(view);
+    render();
+    CHECK(view.click({600, 632 - 40}).camera == "cam11");
+    view.scroll(-1);
+    CHECK_FALSE(view.animate_scroll(mono_ns()));
+
+    // A list that fits does not scroll.
+    s.cameras.resize(2);
+    render();
+    view.scroll(-1);
+    CHECK_FALSE(view.animate_scroll(mono_ns()));
+    CHECK(view.click({600, 150 + 40}).camera == "");
+}
+
+TEST_CASE("the Outputs and Resolution lists show all of their rows by scrolling") {
+    DashboardView view;
+    REQUIRE(view.load_fonts(kFonts));
+    Canvas c(DashboardView::kWidth, DashboardView::kHeight);
+    Status s{true, Worn::Yes, on(Health::Working, 120), on(Health::Working, 90)};
+    for (int i = 0; i < 9; i++)
+        s.outputs.push_back({"o" + std::to_string(i), "Output", "", false, false, "", {}});
+    UsbCamera cam{"cam", "Camera", "detail"};
+    UsbCamera::Format f;
+    f.key = cam.settings.format = "mjpeg";
+    for (int i = 1; i <= 15; i++)
+        f.sizes.push_back({i * 100, i * 80, {30}});
+    cam.formats = {f};
+    s.cameras = {cam};
+    view.set_options_camera("cam");
+    for (const auto page : {DashboardView::Page::Outputs, DashboardView::Page::CameraResolution}) {
+        std::set<std::string> found;
+        view.set_page(page);
+        for (int step = 0; step < 20; step++) {
+            view.render(c, s, {}, std::nullopt);
+            for (float y = 145; y < 632; y += 15)
+                if (auto r = view.click({DashboardView::kWidth - 56.f - 16 - 46, y}); r.output_setting)
+                    found.insert(r.output_setting->first + r.output_setting->second);
+            view.scroll(-1);
+            settle(view);
+        }
+        CHECK(found.size() == (page == DashboardView::Page::Outputs ? 9 : 15));
+    }
 }

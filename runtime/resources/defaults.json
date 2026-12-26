@@ -6,6 +6,8 @@
   "stats_interval_s": 5,
   "stats_summary_s": 60,
   "mouth_source": "frunk",
+  "mouth_plugin": "",
+  "plugins": {},
   "outputs": { "vrcft": true, "vrc_native": false, "babble_osc": false },
   "pc_address": "",
   "threads": {

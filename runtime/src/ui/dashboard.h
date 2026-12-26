@@ -22,6 +22,9 @@ class SteamVrClient;
 
 namespace ui {
 
+// The prefix of the id that a plugin switch has in take_changes(), before the id of the plugin.
+inline constexpr const char *kPluginSwitch = "plugin:";
+
 // The "Babble" tab in the SteamVR dashboard, which draws DashboardView on its own thread and turns clicks into
 // setting changes.
 class Dashboard {
@@ -71,6 +74,10 @@ public:
     bool take_capture_check_request() { return capture_check_request_.exchange(false); }
     // Returns true if the user clicked the update pill.
     bool take_update_request() { return update_request_.exchange(false); }
+    // Returns true if the runtime must read the plugin folders again.
+    bool take_plugin_rescan_request() { return plugin_rescan_request_.exchange(false); }
+    // Returns the id of the plugin that the user removed on its page, or "".
+    std::string take_plugin_removal();
 
 private:
     void run();
@@ -106,6 +113,8 @@ private:
     std::atomic<int> capture_request_{0};
     std::atomic<bool> capture_check_request_{false};
     std::atomic<bool> update_request_{false};
+    std::atomic<bool> plugin_rescan_request_{false};
+    std::string plugin_removal_;   // Lock mutex_ to use this.
     bool drawn_restart_armed_ = false;
 
     // Only the dashboard thread uses these members.

@@ -24,7 +24,17 @@ needs from the runtime is `sdk/include/babble/output_plugin.h`.
 
 ## Install and enable
 
-Copy `build/libbabble_udp_json.so` into the driver's `bin/linuxarm64/plugins/` directory, or pass its path, and add an
+Put `plugin.json` and `build/libbabble_udp_json.so` in one folder, and copy it to the headset:
+
+```sh
+mkdir -p ~/.local/share/babble-frame-runtime/plugins/udp_json
+cp plugin.json build/libbabble_udp_json.so ~/.local/share/babble-frame-runtime/plugins/udp_json/
+```
+
+Then turn it on in the Babble tab, under Settings > Plugins. Its address and port are settings on its page. See
+[plugin-packages.md](../../plugin-packages.md).
+
+You can also use the plugin without `plugin.json`. Copy `build/libbabble_udp_json.so` into the driver's `bin/linuxarm64/plugins/` directory, or pass its path, and add an
 output to `~/.config/babble-frame-runtime/config.json`:
 
 ```json
@@ -39,7 +49,8 @@ output to `~/.config/babble-frame-runtime/config.json`:
 }
 ```
 
-A bare `library` name is looked up as `<driver>/bin/linuxarm64/plugins/lib<name>.so`; a value containing a `/` or
+A bare `library` name is `lib<name>.so` in `~/.local/share/babble-frame-runtime/plugins/`, or else in
+`<driver>/bin/linuxarm64/plugins/`; a value containing a `/` or
 ending in `.so` is used as a path. Restart the runtime and its log shows
 `sink json_out: plugin udp_json 1.0 loaded from ...`. Check the output with
 `nc -ul 9500` (or any UDP listener).

@@ -1,0 +1,12 @@
+{
+  "manifest": 1,
+  "name": "UDP JSON",
+  "version": "1.0",
+  "description": "Sends the tracked values as JSON lines to a UDP port.",
+  "provides": "output",
+  "library": "babble_udp_json",
+  "options": [
+    { "id": "host", "label": "Address", "kind": "text", "validate": "ipv4", "default": "127.0.0.1" },
+    { "id": "port", "label": "Port", "kind": "text", "validate": "port", "default": 9500 }
+  ]
+}

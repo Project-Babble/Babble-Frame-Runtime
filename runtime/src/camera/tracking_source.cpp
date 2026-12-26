@@ -1,6 +1,7 @@
 #include "camera/tracking_source.h"
 
 #include "camera/eye/scan/scan_eye_source.h"
+#include "camera/plugin_source.h"
 #include "camera/usb/babble_usb_source.h"
 #if BABBLE_FRUNK_MOUTH
 #include "camera/mouth/frame_mouth_source.h"
@@ -28,6 +29,10 @@ std::unique_ptr<ITrackingSource> make_tracking_source(const nlohmann::json &cfg,
         return std::make_unique<ScanEyeSource>(cfg, std::move(deps));
     if (type == "babble_usb")
         return std::make_unique<BabbleUsbSource>(cfg, std::move(deps));
+    if (type == "plugin") {
+        auto source = std::make_unique<PluginSource>(cfg, std::move(deps));
+        return source->init() ? std::move(source) : nullptr;
+    }
     LOG.error("source %s: unknown type '%s'", deps.name.c_str(), type.c_str());
     return nullptr;
 }

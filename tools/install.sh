@@ -66,6 +66,13 @@ echo "install.sh" > "$new/.install-source"
 if [[ -e "$dir" ]]; then
   mv "$dir" "$tmp/old"
   mv "$new" "$dir"
+  # Keep the plugins that the user put in the driver folder. Files of the new build win.
+  for f in "$tmp/old/bin/linuxarm64/plugins/"*; do
+    to="$dir/bin/linuxarm64/plugins/$(basename "$f")"
+    [[ -e "$f" && ! -e "$to" ]] || continue
+    mkdir -p "$(dirname "$to")"
+    cp -a "$f" "$to" || echo "could not keep the plugin $(basename "$f")" >&2
+  done
   echo "replaced the install in $dir"
 else
   mv "$new" "$dir"
