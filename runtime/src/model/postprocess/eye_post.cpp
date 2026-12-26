@@ -62,7 +62,8 @@ void LidCalibrator::set_timing(size_t window, size_t warmup, size_t every) {
 }
 
 OpennessCalibrator::OpennessCalibrator(Params p, std::optional<OneEuroParams> filter)
-    : p_(p), c_(1.0 + p.widen_seed), f_(std::clamp(p.closed_seed, 0.0, 0.9)) {
+    : p_(p), c_(1.0 + p.widen_seed), f_(std::clamp(p.closed_seed, 0.0, 0.9)),
+      troughs_(3, f_) {
     if (filter)
         filter_.emplace(1, *filter);
 }

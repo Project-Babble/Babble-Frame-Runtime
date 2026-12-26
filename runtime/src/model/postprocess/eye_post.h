@@ -80,7 +80,8 @@ public:
         double widen_seed = 0.15, ceiling_max = 1.6;
         double saturation = 1.0;               // This is the practical maximum of the raw output.
         // The closed level starts at closed_seed. Then it is the median of the bottoms of the last closed_events
-        // closes, so that it moves up and down and one deep squeeze does not set it. A close starts below
+        // closes, so that it moves up and down and one deep squeeze does not set it. The seed counts as the first three
+        // closes, so that one look down does not set it. A close starts below
         // closed_enter and ends above closed_exit, and its bottom is the lowest openness held for trough_window
         // updates (at least 2). A seed of 0 turns it off, so that Lid is the openness.
         double closed_seed = 0.0;

@@ -362,6 +362,17 @@ TEST_CASE("openness closed level: one deep squeeze does not stop normal closes f
     CHECK(hold(c, 0.14, 0.3).lid == doctest::Approx(0.0));
 }
 
+TEST_CASE("openness closed level: one look down at the start does not set it") {
+    eye::OpennessCalibrator::Params p;
+    p.closed_seed = 0.3;
+    eye::OpennessCalibrator c(p);
+    hold(c, 0.7, 4);
+    hold(c, 0.7 * 0.46, 0.5);   // The lid follows the look down to 0.46x neutral, but the eye does not close.
+    hold(c, 0.7, 0.5);
+    CHECK(c.closed() == doctest::Approx(0.3));
+    CHECK(hold(c, 0.7 * 0.65, 0.2).lid == doctest::Approx(0.5).epsilon(0.01));
+}
+
 TEST_CASE("openness closed level: goes up for a person whose closed eye reads above the seed") {
     eye::OpennessCalibrator::Params p;
     p.closed_seed = 0.3;
