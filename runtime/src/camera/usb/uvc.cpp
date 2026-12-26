@@ -119,7 +119,7 @@ std::optional<Info> parse_config(const uint8_t *data, size_t size, std::string *
                 info.endpoint_max_packet = w & 0x7ff;
             } else if ((d[3] & 0x03) == 0x01) {
                 // Bits 11 and 12 are the extra transactions in each microframe of a high-bandwidth endpoint.
-                info.alts.push_back({cur_alt, d[2], uint32_t(w & 0x7ff) * (1 + ((w >> 11) & 3))});
+                info.alts.push_back({cur_alt, d[2], uint32_t(w & 0x7ff) * (1 + ((w >> 11) & 3)), d[6]});
             }
         } else if (type == kClassInterface && len >= 3 && cur_class == kVideoClass &&
                    (cur_iface == info.stream_iface || cur_iface == info.control_iface)) {
@@ -177,6 +177,12 @@ std::optional<Info> parse_config(const uint8_t *data, size_t size, std::string *
         return std::nullopt;
     }
     return info;
+}
+
+int packets_per_transfer(uint8_t interval, bool full_speed) {
+    // A full-speed frame is 1 ms, and a microframe is 125 us.
+    const int period_us = (full_speed ? 1000 : 125) << (std::clamp<int>(interval, 1, 16) - 1);
+    return std::clamp(8000 / period_us, 1, 32);
 }
 
 std::optional<Picked> pick_mode(const Info &info, const Mode &want) {

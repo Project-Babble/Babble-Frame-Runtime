@@ -155,9 +155,10 @@ bool Camera::open(const usb::Found &found, const Mode &mode, std::string *error)
             return false;
         }
         iso_alt_ = alt->alt;
-        LOG.debug("%s: isochronous alt %u, endpoint 0x%02x, %u B packets for %u B payloads", found.node.c_str(),
-                  alt->alt, alt->endpoint, alt->bytes, unsigned(payload_));
-        reader_ = std::make_unique<usb::IsoReader>(dev_, alt->endpoint, alt->bytes, 32, 4);
+        const int packets = packets_per_transfer(alt->interval, dev_.full_speed());
+        LOG.debug("%s: isochronous alt %u, endpoint 0x%02x, %d packets of %u B for %u B payloads", found.node.c_str(),
+                  alt->alt, alt->endpoint, packets, alt->bytes, unsigned(payload_));
+        reader_ = std::make_unique<usb::IsoReader>(dev_, alt->endpoint, alt->bytes, packets, 4);
     }
     if (!reader_->start(error)) {
         close();

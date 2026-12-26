@@ -44,7 +44,10 @@ struct Format {
 struct Alt {
     uint8_t alt = 0, endpoint = 0;
     uint32_t bytes = 0;                   // The bytes for each (micro)frame, with the high-bandwidth multiplier.
+    uint8_t interval = 1;                 // This is bInterval, where the packet period is 2^(bInterval-1) (micro)frames.
 };
+// Returns the number of packets for one transfer of about 8 ms, and at most 32.
+int packets_per_transfer(uint8_t interval, bool full_speed);
 
 // The features of a UVC device, from its configuration descriptor.
 struct Info {

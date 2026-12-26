@@ -8,6 +8,7 @@
 #include <fstream>
 
 #include <fcntl.h>
+#include <linux/usb/ch9.h>
 #include <linux/usbdevice_fs.h>
 #include <poll.h>
 #include <sys/ioctl.h>
@@ -169,6 +170,8 @@ bool Device::clear_halt(uint8_t endpoint) {
     unsigned int ep = endpoint;
     return ioctl(fd_, USBDEVFS_CLEAR_HALT, &ep) == 0;
 }
+
+bool Device::full_speed() const { return ioctl(fd_, USBDEVFS_GET_SPEED, nullptr) == USB_SPEED_FULL; }
 
 int Device::control(uint8_t request_type, uint8_t request, uint16_t value, uint16_t index, uint8_t *data,
                     uint16_t length, unsigned timeout_ms) {

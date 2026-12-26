@@ -51,6 +51,7 @@ public:
     void release(uint8_t iface);
     bool set_interface(uint8_t iface, uint8_t alt);
     bool clear_halt(uint8_t endpoint);
+    bool full_speed() const;   // True for a 12 Mbit/s device.
     // Does a control transfer and returns the number of bytes, or -errno.
     int control(uint8_t request_type, uint8_t request, uint16_t value, uint16_t index, uint8_t *data,
                 uint16_t length, unsigned timeout_ms);

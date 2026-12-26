@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include <linux/usb/ch9.h>
 #include <linux/usbdevice_fs.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
@@ -65,6 +66,7 @@ struct FakeCamera {
         case USBDEVFS_DISCARDURB:
             std::erase(queue, static_cast<usbdevfs_urb *>(arg));
             return 0;
+        case USBDEVFS_GET_SPEED: return speed;
         default: return 0;
         }
     }
@@ -74,6 +76,7 @@ struct FakeCamera {
     usb::Found found;
     uint8_t probe[64] = {};
     int controls = 0;
+    int speed = USB_SPEED_HIGH;
     std::function<void()> on_control;
     std::function<bool(usbdevfs_urb &)> complete;   // Fills a transfer and returns true when it is complete.
     std::deque<usbdevfs_urb *> queue;
@@ -125,6 +128,24 @@ TEST_CASE("a frame with a lost isochronous packet is dropped") {
     REQUIRE(cam.read(1, [&](const uint8_t *d, size_t n) { frames.emplace_back(d, d + n); }, &err));
     CHECK(frames == std::vector<std::vector<uint8_t>>{{4, 5}});
     CHECK(cam.dropped() == 1);
+}
+
+TEST_CASE("an isochronous transfer is short at each bus speed") {
+    CHECK(uvc::packets_per_transfer(1, false) == 32);   // 4 ms
+    CHECK(uvc::packets_per_transfer(2, false) == 32);   // 8 ms
+    CHECK(uvc::packets_per_transfer(4, false) == 8);
+    CHECK(uvc::packets_per_transfer(1, true) == 8);
+    CHECK(uvc::packets_per_transfer(0, true) == 8);
+    CHECK(uvc::packets_per_transfer(255, true) == 1);
+    for (const auto &[speed, packets] : {std::pair{USB_SPEED_HIGH, 32}, {USB_SPEED_FULL, 8}}) {
+        FakeCamera fake("hd_camera_1e45_0209_descriptors.bin");
+        fake.speed = speed;
+        uvc::Camera cam;
+        std::string err;
+        REQUIRE_MESSAGE(cam.open(fake.found, {uvc::FormatKind::Mjpeg, 320, 240, 30}, &err), err);
+        REQUIRE(fake.queue.size() == 4);
+        CHECK(fake.queue.front()->number_of_packets == packets);
+    }
 }
 
 TEST_CASE("a frame with a failed bulk transfer is dropped") {
