@@ -4,6 +4,7 @@
 #include "camera/usb/babble_usb_source.h"
 #include "camera/usb/uvc_camera.h"
 
+#include <atomic>
 #include <cerrno>
 #include <cstdarg>
 #include <cstring>
@@ -169,6 +170,17 @@ TEST_CASE("a read returns when each transfer fails at once") {
     };
     REQUIRE(cam.read(1, [](const uint8_t *, size_t) {}, &err));
     CHECK(transfers == 4);
+}
+
+TEST_CASE("a stop ends the open of a camera after the current request") {
+    FakeCamera fake("babble_tracker_descriptors.bin");
+    std::atomic<bool> stop{false};
+    fake.on_control = [&] { stop = true; };
+    uvc::Camera cam;
+    std::string err;
+    CHECK_FALSE(cam.open(fake.found, {uvc::FormatKind::Mjpeg, 240, 240, 30}, &err, &stop));
+    CHECK(fake.controls == 1);
+    CHECK(fake.queue.empty());
 }
 
 TEST_CASE("an isochronous transfer is short at each bus speed") {

@@ -24,7 +24,7 @@ constexpr unsigned kTimeoutMs = 1000;
 
 Camera::~Camera() { close(); }
 
-bool Camera::open(const usb::Found &found, const Mode &mode, std::string *error) {
+bool Camera::open(const usb::Found &found, const Mode &mode, std::string *error, const std::atomic<bool> *stop) {
     close();
     if (!dev_.open(found, error))
         return false;
@@ -71,6 +71,12 @@ bool Camera::open(const usb::Found &found, const Mode &mode, std::string *error)
     // The probe and the commit happen on alt 0, which has no isochronous bandwidth.
     dev_.set_interface(info_.stream_iface, 0);
 
+    // Each request can wait for its full timeout, so test the stop flag before each one.
+    auto control = [&](uint8_t type, uint8_t request, uint16_t value, std::vector<uint8_t> &data) {
+        if (stop && *stop)
+            return -ECANCELED;
+        return dev_.control(type, request, value, info_.stream_iface, data.data(), uint16_t(data.size()), kTimeoutMs);
+    };
     // Send the probe, read the values that the device accepts, and then commit them.
     Probe want;
     want.format_index = picked->format->index;
@@ -80,9 +86,9 @@ bool Camera::open(const usb::Found &found, const Mode &mode, std::string *error)
     // cameras stall a probe that has their other fields at 0.
     std::vector<uint8_t> base(probe_length(info_.bcd_uvc), 0);
     const uint16_t len = uint16_t(base.size());
-    int r = dev_.control(kFromInterface, kGetCur, kProbeControl, info_.stream_iface, base.data(), len, kTimeoutMs);
+    int r = control(kFromInterface, kGetCur, kProbeControl, base);
     if (r < int(len))
-        r = dev_.control(kFromInterface, kGetDef, kProbeControl, info_.stream_iface, base.data(), len, kTimeoutMs);
+        r = control(kFromInterface, kGetDef, kProbeControl, base);
     if (r < int(len)) {
         LOG.debug("%s: the camera gave no probe values (%s); sending ours", found.node.c_str(),
                   r < 0 ? strerror(-r) : "short read");
@@ -90,15 +96,15 @@ bool Camera::open(const usb::Found &found, const Mode &mode, std::string *error)
     }
     auto block = base;
     apply_probe(block.data(), block.size(), want);
-    r = dev_.control(kToInterface, kSetCur, kProbeControl, info_.stream_iface, block.data(), len, kTimeoutMs);
-    if (r < 0 && want.frame_interval != frame_.default_interval) {
+    r = control(kToInterface, kSetCur, kProbeControl, block);
+    if (r < 0 && r != -ECANCELED && want.frame_interval != frame_.default_interval) {
         // If the camera refuses the rate, use its default rate.
         LOG.info("%s: the camera refused %.1f fps (%s); using its default %.1f fps", found.node.c_str(),
                  1e7 / want.frame_interval, strerror(-r), 1e7 / frame_.default_interval);
         want.frame_interval = frame_.default_interval;
         block = base;
         apply_probe(block.data(), block.size(), want);
-        r = dev_.control(kToInterface, kSetCur, kProbeControl, info_.stream_iface, block.data(), len, kTimeoutMs);
+        r = control(kToInterface, kSetCur, kProbeControl, block);
     }
     if (r < 0) {
         if (error)
@@ -107,7 +113,7 @@ bool Camera::open(const usb::Found &found, const Mode &mode, std::string *error)
         return false;
     }
     std::vector<uint8_t> got(len);
-    r = dev_.control(kFromInterface, kGetCur, kProbeControl, info_.stream_iface, got.data(), len, kTimeoutMs);
+    r = control(kFromInterface, kGetCur, kProbeControl, got);
     auto accepted = r > 0 ? decode_probe(got.data(), size_t(r)) : std::nullopt;
     probe_ = accepted ? *accepted : want;
     LOG.debug("%s: probe asked format %u frame %u interval %u; camera answered %s: interval %u, max frame %u B, "
@@ -121,7 +127,7 @@ bool Camera::open(const usb::Found &found, const Mode &mode, std::string *error)
     // Commit the block that the camera answered, so that its own fields stay as it set them.
     if (accepted)
         block = got;
-    r = dev_.control(kToInterface, kSetCur, kCommitControl, info_.stream_iface, block.data(), len, kTimeoutMs);
+    r = control(kToInterface, kSetCur, kCommitControl, block);
     if (r < 0) {
         if (error)
             *error = std::string("UVC commit: ") + strerror(-r);

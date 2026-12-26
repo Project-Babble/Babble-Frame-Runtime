@@ -256,7 +256,11 @@ bool BabbleUsbSource::start(const usb::Found &dev) {
         if (const auto p = uvc::pick_mode(*info, s.mode))
             pool_pixels_ = size_t(p->frame->width) * p->frame->height;
     pool_ = FramePool::create_owned(6, pool_pixels_);
+    if (thread_.joinable())
+        thread_.join();
     stop_ = false;
+    handover_ = false;
+    ended_ = false;
     failed_ = false;
     working_ = false;
     limiter_.reset();
@@ -268,13 +272,15 @@ bool BabbleUsbSource::start(const usb::Found &dev) {
             thread_error_ = usb::device_label(dev) + ": " + e.what();
             failed_ = true;
         }
+        ended_ = true;
     });
     return true;
 }
 
 void BabbleUsbSource::stop(const char *why) {
     stop_ = true;
-    if (thread_.joinable())
+    // A camera that does not answer can hold open() for seconds, so let that thread end on its own.
+    if (thread_.joinable() && handover_.exchange(true))
         thread_.join();
     clear_preview();
     pool_.reset();
@@ -347,10 +353,12 @@ void BabbleUsbSource::make_preview(const std::string &camera, const uint8_t *gra
 bool BabbleUsbSource::run(usb::Found dev, uvc::Mode mode) {
     uvc::Camera cam;
     std::string err;
-    if (!cam.open(dev, mode, &err)) {
+    if (!cam.open(dev, mode, &err, &stop_)) {
         thread_error_ = "cannot open " + usb::device_label(dev) + ": " + err;
         return false;
     }
+    if (handover_.exchange(true))
+        return true;   // The main thread stopped this camera during open().
     const auto &p = cam.negotiated();
     const std::string transfer = cam.iso() ? "isochronous alt " + std::to_string(cam.iso_alt()) : "bulk";
     LOG.info("%s: streaming %s (%s, %s): %s %ux%u at %.0f fps, %s", name_.c_str(), usb::device_label(dev).c_str(),
@@ -501,7 +509,7 @@ void BabbleUsbSource::tick(uint64_t now) {
             state_ = State::Paused;
             return;
         }
-        if (now < retry_at_ns_)
+        if (now < retry_at_ns_ || (thread_.joinable() && !ended_))
             return;
         const auto dev = pick();
         if (!dev) {
@@ -526,6 +534,8 @@ void BabbleUsbSource::shutdown() {
         stop("shutdown");
         state_ = State::Waiting;
     }
+    if (thread_.joinable())
+        thread_.join();
 }
 
 }

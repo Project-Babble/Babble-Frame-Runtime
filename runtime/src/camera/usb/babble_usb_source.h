@@ -140,6 +140,9 @@ private:
     std::thread thread_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> failed_{false};
+    // The thread sets this when the camera is open, and stop() sets it first to leave a thread that still opens it.
+    std::atomic<bool> handover_{false};
+    std::atomic<bool> ended_{false};   // True when the thread is at its end.
     std::atomic<bool> working_{false};   // True after the first decoded frame.
     std::string thread_error_;   // The thread writes this before it sets failed_.
 
