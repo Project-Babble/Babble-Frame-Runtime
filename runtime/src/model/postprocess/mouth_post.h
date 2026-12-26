@@ -53,7 +53,7 @@ public:
     Vec mins, maxs;
 };
 
-// This is the running-max normalization of the reference AutoCalibrator, without its EMA.
+// This is the auto mode of face::Calibration, which has no jump at the seed.
 class AutoCalibrator {
 public:
     explicit AutoCalibrator(float max_seed = 0.5f);

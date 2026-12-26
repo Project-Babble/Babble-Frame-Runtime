@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <fstream>
 
 namespace babble::mouth {
@@ -57,10 +58,11 @@ void AutoCalibrator::reset() { max_observed_.fill(max_seed_); }
 Vec AutoCalibrator::process(const Vec &raw, bool present) {
     Vec out;
     for (size_t i = 0; i < kNumChannels; i++) {
+        // Clamp first, so that one large value cannot weaken the channel for the session.
+        const float v = std::isfinite(raw[i]) ? std::clamp(raw[i], 0.0f, 1.0f) : 0.0f;
         if (present)
-            max_observed_[i] = std::max(max_observed_[i], raw[i]);
-        bool seen = max_observed_[i] > max_seed_;
-        out[i] = std::clamp(seen ? raw[i] / std::max(max_observed_[i], 1e-6f) : raw[i], 0.0f, 1.0f);
+            max_observed_[i] = std::max(max_observed_[i], v);
+        out[i] = std::min(v / std::max(max_observed_[i], 1e-6f), 1.0f);
     }
     return out;
 }

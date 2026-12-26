@@ -52,6 +52,23 @@ TEST_CASE("mouth post-processing: unfiltered it is the reference calibration") {
     }
 }
 
+TEST_CASE("mouth auto calibration has no jump at the seed and ignores outliers") {
+    mouth::AutoCalibrator a;
+    mouth::Vec v{};
+    auto jaw = [&](float raw) {
+        v[4] = raw;
+        return a.process(v, true)[4];
+    };
+    CHECK(jaw(0.30f) == doctest::Approx(0.60f));
+    CHECK(jaw(0.49f) == doctest::Approx(0.98f));
+    CHECK(jaw(0.51f) == doctest::Approx(1.0f));
+    CHECK(jaw(0.30f) == doctest::Approx(0.30 / 0.51));
+    CHECK(jaw(1.8f) == 1.0f);
+    CHECK(jaw(0.9f) == doctest::Approx(0.9f));
+    CHECK(jaw(NAN) == 0.0f);
+    CHECK(jaw(0.9f) == doctest::Approx(0.9f));
+}
+
 TEST_CASE("mouth post-processing: the One Euro filter steadies noise and follows a jaw drop") {
     mouth::Post post(mouth::kOneEuro, mouth::CalibMode::Raw, mouth::Calibration{});
     mouth::Vec p{};
