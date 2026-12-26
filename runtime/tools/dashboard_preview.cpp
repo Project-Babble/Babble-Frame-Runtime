@@ -55,7 +55,7 @@ int main(int argc, char **argv) {
          "Independent lets each eye move on its own. Combined uses the single gaze of SteamVR.", "", {0, 1}, 0, false,
          ChoicePage::EyeSources, {"Independent", "Combined"}, {"independent", "combined"}},
         {"/pipelines/eye/dsp/enabled", "Eye Model on the DSP",
-         "Saves battery on a headset with the H2 eye guest. Uses the CPU without it.", "", {0, 1}, 1, true,
+         "Runs the eye model on the DSP, so the CPU has more time for streaming. Needs H2.", "", {0, 1}, 1, true,
          ChoicePage::Dsp},
         {"/pipelines/eye/combine_widen", "Combine Eye Widen", "Both eyes get the average Widen of the two eyes.", "",
          {0, 1}, 1, true, ChoicePage::EyeModifiers},
