@@ -12,6 +12,7 @@
 #
 # Installing again replaces the previous one-off install, which stays next to it
 # as babble.previous: the driver goes back to it if the new build cannot run.
+# A build that never ran well does not replace an older babble.previous.
 # Settings and logs (~/.config/babble-frame-runtime,
 # ~/.local/state/babble-frame-runtime) are kept. The folder is registered with SteamVR by the build's own babble-setup,
 # which also drops any other Babble driver registration (a Steam install or a
@@ -28,7 +29,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dir) dir="${2:?--dir needs a value}"; shift 2 ;;
     --no-restart) restart=false; shift ;;
-    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     *) [[ -z "$tarball" ]] || { echo "only one tarball, please" >&2; exit 2; }; tarball="$1"; shift ;;
   esac
@@ -48,12 +49,13 @@ mkdir -p "$parent"
 # Unpack in the parent of the target, so that the swap is a rename on one filesystem.
 tmp="$(mktemp -d "${parent}/.babble-install.XXXXXX")"
 previous="$dir.previous"
+old="$previous"   # Where the build that is in place now goes.
 swapping=false
 # Put the old build back if the script stops before the new one is in place and registered.
 finish() {
-  if $swapping && [[ -e "$previous" ]]; then
+  if $swapping && [[ -e "$old" ]]; then
     [[ ! -e "$dir" ]] || mv "$dir" "$tmp/failed"
-    mv "$previous" "$dir" && echo "the new build was not installed; the old build is back in $dir" >&2
+    mv "$old" "$dir" && echo "the new build was not installed; the old build is back in $dir" >&2
   fi
   rm -rf "$tmp"
 }
@@ -76,9 +78,15 @@ echo "install.sh" > "$new/.install-source"
 # Swap the folders quickly because the driver shim thinks that a missing folder is an uninstall.
 sync -f "$new"
 if [[ -e "$dir" ]]; then
-  rm -rf "$previous" "$dir.failed"
+  # The driver writes .ran-well after a build ran for a minute, so keep the last build that has it.
+  if [[ -e "$previous" && ! -e "$dir/.ran-well" ]]; then
+    old="$tmp/old"
+  else
+    rm -rf "$previous"
+  fi
+  rm -rf "$dir.failed"
   swapping=true
-  mv "$dir" "$previous"
+  mv "$dir" "$old"
   mv "$new" "$dir"
   echo "replaced the install in $dir"
 else
