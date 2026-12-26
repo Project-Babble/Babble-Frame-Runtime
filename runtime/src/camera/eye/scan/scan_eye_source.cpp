@@ -349,14 +349,11 @@ void ScanEyeSource::stream(const Ring &ring) {
     uint64_t last_change = mono_ns(), last_pair = last_change, next_second = 0;
     uint32_t pair_count = 0, seq = 0;
 
-    auto to_mono = [&](uint64_t stamp, uint64_t fallback) {
+    auto good_stamp = [](uint64_t stamp) {
         const uint64_t raw = mono_raw_ns();
-        if (stamp == 0 || stamp > raw + 50000000ull || raw - stamp > 1000000000ull) {
-            bad_stamps_.add();
-            return fallback;
-        }
-        return uint64_t(int64_t(stamp) + raw_to_mono_ns_);
+        return stamp != 0 && stamp <= raw + 50000000ull && raw <= stamp + 1000000000ull;
     };
+    auto to_mono = [&](uint64_t stamp) { return uint64_t(int64_t(stamp) + raw_to_mono_ns_); };
 
     // Looks again at the last frame of a camera: pixels that changed later show that it was taken too early.
     auto recheck = [&](int g) {
@@ -394,6 +391,12 @@ void ScanEyeSource::stream(const Ring &ring) {
             const int g = ring.group[k];
             if (wait[g])
                 continue;
+            const uint64_t t = watcher.stamp(k);
+            if (!good_stamp(t)) {   // Do not keep it as the last timestamp, or all later frames look old.
+                bad_stamps_.add();
+                watcher.done(k);
+                continue;
+            }
             const bool late = use_index && !index_reached(watcher, k);
             if (late && now - watcher.changed_ns(k) < kIndexWaitNs) {
                 wait[g] = true;
@@ -404,7 +407,6 @@ void ScanEyeSource::stream(const Ring &ring) {
                 recheck(g);
                 continue;
             }
-            const uint64_t t = watcher.stamp(k);
             arena_.copy(ring.off[k] - kHeaderBytes, tmp.data(), copy_len_);
             if (!watcher.confirm(arena_, k, now)) {
                 torn_copies_.add();
@@ -460,8 +462,8 @@ void ScanEyeSource::stream(const Ring &ring) {
             if (!forward && !want_tap)
                 continue;
 
-            const uint64_t cap_l = to_mono(pairer.stamp(0), pend_arrival[0]);
-            const uint64_t cap_r = to_mono(pairer.stamp(1), pend_arrival[1]);
+            const uint64_t cap_l = to_mono(pairer.stamp(0));
+            const uint64_t cap_r = to_mono(pairer.stamp(1));
             const uint64_t t0 = mono_ns();
             StereoFrame sf;
             seq++;

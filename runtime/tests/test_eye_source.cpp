@@ -181,3 +181,18 @@ TEST_CASE("eye source: an index word that is wrong does not stop the frames") {
         CHECK(r.torn <= torn + 1);
     }
 }
+
+TEST_CASE("eye source: one bad timestamp costs one frame") {
+    const std::string name = service_name();
+    EyeServiceSim sim(name);
+    REQUIRE(sim.start());
+    Reader r(name);
+    REQUIRE(r.run_pairs(10, 5));
+    const uint64_t bad = sim.frames[0] + 5;
+    sim.bad_stamp_at[0] = bad;
+    REQUIRE(r.run(1, [&] { return sim.frames[0] >= bad; }));
+    CHECK(r.run_pairs(20, 0.6));
+    const json s = r.stat();
+    CHECK(s["eye.bad_stamps"] == 1);
+    CHECK(s["eye.stale_frames"] == 0);
+}
