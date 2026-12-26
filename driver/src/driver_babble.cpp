@@ -47,6 +47,8 @@ constexpr int kMaxBackoffSeconds = 30;
 constexpr auto kHealthyUptime = std::chrono::seconds(60);
 // The number of crashes in a row, each before kHealthyUptime, after which the runtime starts in safe mode.
 constexpr int kSafeModeCrashes = 3;
+// The number of crashes in a row after which the shim goes back to the build before an update that never ran well.
+constexpr int kRollBackCrashes = 6;
 
 void Log(const char *fmt, ...) {
     char buf[1024];
@@ -97,6 +99,30 @@ std::string DriverRoot() {
 
 bool DriverFolderPresent() {
     return access((DriverRoot() + "/driver.vrdrivermanifest").c_str(), F_OK) == 0;
+}
+
+ino_t DriverFolderInode() {
+    struct stat st{};
+    return stat(DriverRoot().c_str(), &st) == 0 ? st.st_ino : 0;
+}
+
+// install.sh makes a new folder for each build, so this file says that the build in the folder ran for kHealthyUptime.
+std::string RanWellFile() { return DriverRoot() + "/.ran-well"; }
+
+// Puts the build that install.sh kept back in the driver folder, and returns false if there is none.
+bool RestorePrevious() {
+    const std::string root = DriverRoot(), previous = root + ".previous", failed = root + ".failed";
+    if (access((previous + "/driver.vrdrivermanifest").c_str(), F_OK) != 0)
+        return false;
+    std::error_code ec;
+    std::filesystem::remove_all(failed, ec);
+    if (rename(root.c_str(), failed.c_str()) != 0 && errno != ENOENT)
+        return false;
+    if (rename(previous.c_str(), root.c_str()) == 0)
+        return true;
+    Log("Babble: cannot restore %s: %s\n", previous.c_str(), strerror(errno));
+    rename(failed.c_str(), root.c_str());
+    return false;
 }
 
 // After Steam deletes the driver folder, remove it from the SteamVR driver list and remove the state dir.
@@ -168,7 +194,7 @@ private:
         while (!stop_) {
             auto started = std::chrono::steady_clock::now();
             if (!Spawn()) {
-                if (!DriverFolderPresent()) {
+                if (!DriverFolderPresent() && !RestorePrevious()) {
                     Log("Babble: driver folder is gone (app uninstalled); giving up\n");
                     ForgetInstall();
                     return;
@@ -182,11 +208,22 @@ private:
             int status = 0;
             bool exited = false;
             int missing = 0;
+            bool ranWell = access(RanWellFile().c_str(), F_OK) == 0;
+            const ino_t folder = DriverFolderInode();
             while (!(exited = Reap(&status))) {
                 if (Sleep(kPollInterval))
                     break;
                 // Stop the runtime now if Steam removes the driver folder, because that is an uninstall.
                 missing = DriverFolderPresent() ? 0 : missing + 1;
+                if (missing >= kUninstallPolls && RestorePrevious()) {
+                    Log("Babble: an update stopped before it was complete; the previous build is back\n");
+                    missing = 0;
+                }
+                if (!ranWell && std::chrono::steady_clock::now() - started >= kHealthyUptime) {
+                    ranWell = true;
+                    if (DriverFolderInode() == folder)   // An update can replace the folder while the old build runs.
+                        close(open(RanWellFile().c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0644));
+                }
                 if (missing >= kUninstallPolls) {
                     Log("Babble: driver folder is gone (app uninstalled); stopping the runtime\n");
                     Terminate();
@@ -218,6 +255,13 @@ private:
             if (safe && !safeMode_)
                 Log("Babble: %d crashes in a row; starting the runtime in safe mode\n", crashes);
             safeMode_ = safe;
+            if (crashes >= kRollBackCrashes && !ranWell && RestorePrevious()) {
+                Log("Babble: the last update crashes at each start; going back to the previous build\n");
+                rolledBack_ = true;
+                safeMode_ = false;
+                crashes = 0;
+                backoff = 1;
+            }
             Log("Babble: restarting runtime in %ds\n", backoff);
             if (Sleep(std::chrono::seconds(backoff)))
                 break;
@@ -244,6 +288,8 @@ private:
             env.push_back(*e);
         if (safeMode_)
             env.push_back(const_cast<char *>("BABBLE_SAFE_MODE=1"));
+        if (rolledBack_)
+            env.push_back(const_cast<char *>("BABBLE_ROLLED_BACK=1"));
         env.push_back(nullptr);
         int readFd = fds[0];
 
@@ -337,6 +383,7 @@ private:
     pid_t pid_ = -1;
     int writeFd_ = -1;
     bool safeMode_ = false;
+    bool rolledBack_ = false;
     std::thread thread_;
     std::mutex mutex_;
     std::condition_variable cv_;
