@@ -7,6 +7,18 @@ namespace babble::capture {
 
 using json = nlohmann::json;
 
+namespace {
+// Returns a field of an object, or the fallback if the field is missing, null or not of the type of the fallback.
+std::string text_field(const json &j, const char *key, const std::string &fallback = "") {
+    const auto it = j.find(key);
+    return it != j.end() && it->is_string() ? it->get<std::string>() : fallback;
+}
+bool flag_field(const json &j, const char *key) {
+    const auto it = j.find(key);
+    return it != j.end() && it->is_boolean() && it->get<bool>();
+}
+}
+
 std::vector<Release> parse_releases(const json &api) {
     std::vector<Release> out;
     if (!api.is_array())
@@ -15,17 +27,20 @@ std::vector<Release> parse_releases(const json &api) {
         if (!r.is_object())
             continue;
         Release rel;
-        rel.tag = r.value("tag_name", "");
-        rel.name = r.value("name", rel.tag);
-        rel.draft = r.value("draft", false);
-        rel.prerelease = r.value("prerelease", false);
-        for (const auto &a : r.value("assets", json::array())) {
+        rel.tag = text_field(r, "tag_name");
+        rel.name = text_field(r, "name", rel.tag);   // GitHub sends null for a release with no title.
+        rel.draft = flag_field(r, "draft");
+        rel.prerelease = flag_field(r, "prerelease");
+        const auto assets = r.find("assets");
+        const json none = json::array();
+        for (const auto &a : assets != r.end() && assets->is_array() ? *assets : none) {
             if (!a.is_object())
                 continue;
             Asset as;
-            as.name = a.value("name", "");
-            as.url = a.value("browser_download_url", "");
-            as.size = a.value("size", uint64_t(0));
+            as.name = text_field(a, "name");
+            as.url = text_field(a, "browser_download_url");
+            if (const auto size = a.find("size"); size != a.end() && size->is_number_unsigned())
+                as.size = size->get<uint64_t>();
             if (!as.name.empty() && !as.url.empty())
                 rel.assets.push_back(std::move(as));
         }
@@ -73,9 +88,9 @@ std::optional<Manifest> parse_manifest(const json &j, std::string *err) {
     if (!j.contains("protocol") || !j["protocol"].is_number_integer())
         return fail("manifest.json has no protocol number");
     m.protocol = j["protocol"].get<int>();
-    m.name = j.value("name", "Dataset Capture");
-    m.version = j.value("version", "");
-    m.entry = j.value("entry", "");
+    m.name = text_field(j, "name", "Dataset Capture");
+    m.version = text_field(j, "version");
+    m.entry = text_field(j, "entry");
     if (m.version.empty())
         return fail("manifest.json has no version");
     if (m.entry.empty())

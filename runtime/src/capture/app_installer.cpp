@@ -280,10 +280,15 @@ void AppInstaller::run() {
             r = requests_.front();
             requests_.pop_front();
         }
-        switch (r) {
-        case Request::Check: do_check(); break;
-        case Request::Install: do_install(); break;
-        case Request::Remove: do_remove(); break;
+        try {
+            switch (r) {
+            case Request::Check: do_check(); break;
+            case Request::Install: do_install(); break;
+            case Request::Remove: do_remove(); break;
+            }
+        } catch (const std::exception &e) {   // A bad answer must not end the runtime.
+            LOG.error("apps: dataset capture: %s", e.what());
+            set(State::Failed, e.what());
         }
     }
 }

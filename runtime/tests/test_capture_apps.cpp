@@ -75,6 +75,38 @@ TEST_CASE("github releases: the newest complete, allowed release wins") {
     CHECK(parse_releases(json::object()).empty());
 }
 
+TEST_CASE("github releases: null and wrong types do not throw") {
+    json good = release("v0.2.0", false, false, {"a.tar.gz"});
+    good["name"] = nullptr;   // GitHub sends null for a release with no title.
+    const auto rels = parse_releases(json::array({good}));
+    REQUIRE(rels.size() == 1);
+    CHECK(rels[0].name == "v0.2.0");
+    CHECK(rels[0].assets.size() == 1);
+
+    const std::string deep = std::string(100000, '[') + std::string(100000, ']');
+    const json values = {nullptr, 1, -1, 1.5e300, true, "x", json::array(), json::object(), json::array({1, nullptr})};
+    for (const json &v : values) {
+        for (const char *key : {"tag_name", "name", "draft", "prerelease", "assets"}) {
+            json r = good;
+            r[key] = v;
+            CHECK(parse_releases(json::array({r, v})).size() <= 2);
+        }
+        for (const char *key : {"name", "browser_download_url", "size"}) {
+            json r = good;
+            r["assets"][0][key] = v;
+            CHECK(parse_releases(json::array({r})).size() == 1);
+        }
+        for (const char *key : {"name", "version", "protocol", "entry"}) {
+            json m = {{"name", "DC"}, {"version", "1"}, {"protocol", 1}, {"entry", "bin/app"}};
+            m[key] = v;
+            std::string err;
+            CHECK((parse_manifest(m, &err) || !err.empty()));
+        }
+    }
+    CHECK(parse_releases(json::parse(deep)).empty());
+    CHECK(parse_releases(json::parse(R"([{"tag_name":"v1","assets":)" + deep + "}]")).size() == 1);
+}
+
 TEST_CASE("manifests and checksum files are checked") {
     std::string err;
     auto m = parse_manifest(json::parse(R"({"name":"DC","version":"0.1.0","protocol":1,"entry":"bin/app"})"), &err);

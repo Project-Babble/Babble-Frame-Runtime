@@ -257,12 +257,18 @@ void RuntimeUpdater::run() {
             q = requests_.front();
             requests_.pop_front();
         }
-        switch (q) {
-        case Request::Check: do_check(); break;
-        case Request::Install:
-            if (snapshot().state != State::Installed)
-                do_install();
-            break;
+        try {
+            switch (q) {
+            case Request::Check: do_check(); break;
+            case Request::Install:
+                if (snapshot().state != State::Installed)
+                    do_install();
+                break;
+            }
+        } catch (const std::exception &e) {   // A bad answer must not end the runtime.
+            LOG.error("update: %s", e.what());
+            const State check = latest_ ? State::Available : State::Idle;
+            set(q == Request::Check ? check : State::Failed, e.what());
         }
     }
 }
