@@ -136,7 +136,13 @@ void Server::read_client() {
                 line.pop_back();
             if (line.empty())
                 continue;
-            auto out = conn_.handle_line(line, backend_);
+            Connection::Output out;
+            try {
+                out = conn_.handle_line(line, backend_);
+            } catch (const json::exception &e) {   // A bad request must not end the runtime.
+                LOG.warn("capture: bad request: %s", e.what());
+                out.messages = {Connection::error(nullptr, "bad_request", e.what())};
+            }
             for (const auto &m : out.messages)
                 out_ += m.dump() + "\n";
             if (out.close) {

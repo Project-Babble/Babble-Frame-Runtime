@@ -121,6 +121,16 @@ TEST_CASE("capture protocol: bad input is answered, not fatal") {
     CHECK(one(o)["code"] == "protocol");
     CHECK(o.close);
     Connection c2;
+    for (const char *v : {"\"2\"", "null", "2.5", "true", "[2]", "{}"}) {
+        const json bad = one(c2.handle_line(std::string(R"({"op":"hello","id":7,"protocol":)") + v + "}", b));
+        CHECK(bad["code"] == "bad_request");
+        CHECK(bad["id"] == 7);
+    }
+    CHECK(one(Connection().handle_line(R"({"op":"hello","protocol":4294967298})", b))["code"] == "protocol");
+    CHECK(one(c2.handle_line("", b))["code"] == "bad_request");
+    CHECK(one(c2.handle_line("{\"op\":\"\xff\"}", b))["code"] == "bad_request");
+    const std::string deep = std::string(30000, '[') + std::string(30000, ']');
+    CHECK(one(c2.handle_line(R"({"op":"hello","protocol":2,"id":)" + deep + "}", b))["code"] == "bad_request");
     c2.handle_line(R"({"op":"hello","protocol":2})", b);
     CHECK(one(c2.handle_line(R"({"op":"dance","id":1})", b))["code"] == "bad_request");
     CHECK(one(c2.handle_line(R"({"op":"start","meta":"x"})", b))["code"] == "bad_request");

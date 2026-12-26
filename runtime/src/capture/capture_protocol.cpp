@@ -4,6 +4,10 @@ namespace babble::capture {
 
 using json = nlohmann::json;
 
+namespace {
+constexpr int kMaxDepth = 64;   // Copies and dumps of JSON use the stack for each level.
+}
+
 json Connection::error(const json &id, const std::string &code, const std::string &message) {
     json e = {{"op", "error"}, {"code", code}, {"message", message}};
     if (!id.is_null())
@@ -13,9 +17,13 @@ json Connection::error(const json &id, const std::string &code, const std::strin
 
 Connection::Output Connection::handle_line(const std::string &line, Backend &backend) {
     Output out;
-    const json req = json::parse(line, nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        out.messages.push_back(error(nullptr, "bad_request", "not a JSON object"));
+    bool too_deep = false;
+    const json req = json::parse(line, [&](int depth, json::parse_event_t, json &) {
+        too_deep |= depth > kMaxDepth;
+        return !too_deep;
+    }, false);
+    if (too_deep || !req.is_object()) {
+        out.messages.push_back(error(nullptr, "bad_request", too_deep ? "too many levels" : "not a JSON object"));
         return out;
     }
     const json id = req.contains("id") ? req["id"] : json(nullptr);
@@ -38,9 +46,11 @@ Connection::Output Connection::handle_line(const std::string &line, Backend &bac
     const std::string op = req["op"];
 
     if (op == "hello") {
-        const int v = req.value("protocol", 0);
+        const json v = req.value("protocol", json(0));
+        if (!v.is_number_integer())
+            return fail("bad_request", "hello: protocol is an integer"), out;
         if (v != kProtocol) {
-            fail("protocol", "protocol " + std::to_string(v) + " is not supported; this runtime speaks " +
+            fail("protocol", "protocol " + v.dump() + " is not supported; this runtime speaks " +
                                  std::to_string(kProtocol));
             out.close = true;
             return out;
