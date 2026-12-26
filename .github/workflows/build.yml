@@ -129,24 +129,25 @@ jobs:
 
       - name: Set dynamic release name
         id: release-name
+        env:
+          VERSION: ${{ needs.build-linuxarm64.outputs.version }}
+          INFO: ${{ github.event.inputs.release-name-info }}
         run: |
-          if [[ -z "${{ github.event.inputs.release-name-info }}" ]]; then
-            echo "name=${{ needs.build-linuxarm64.outputs.version }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "name=${{ needs.build-linuxarm64.outputs.version }} - ${{ github.event.inputs.release-name-info }}" >> "$GITHUB_OUTPUT"
-          fi
+          # A line end in the text could set another output of this step.
+          echo "name=${VERSION}${INFO:+ - ${INFO//[$'\r\n']/ }}" >> "$GITHUB_OUTPUT"
 
       - name: Set release body or generate notes
         id: release-body
+        env:
+          NOTES: ${{ github.event.inputs.release-notes }}
         run: |
-          if [[ -z "${{ github.event.inputs.release-notes }}" ]]; then
+          if [[ -z "$NOTES" ]]; then
             echo "generate_notes=true" >> "$GITHUB_OUTPUT"
             echo "body=" >> "$GITHUB_OUTPUT"
           else
+            end="END_$(openssl rand -hex 16)"
             echo "generate_notes=false" >> "$GITHUB_OUTPUT"
-            echo "body<<EOF" >> "$GITHUB_OUTPUT"
-            echo "${{ github.event.inputs.release-notes }}" >> "$GITHUB_OUTPUT"
-            echo "EOF" >> "$GITHUB_OUTPUT"
+            printf 'body<<%s\n%s\n%s\n' "$end" "$NOTES" "$end" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Publish release
