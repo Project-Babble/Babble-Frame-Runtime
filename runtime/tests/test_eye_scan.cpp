@@ -22,7 +22,9 @@ namespace {
 constexpr size_t kOrigin = 0x512345;   // The header of slot 0, not aligned to a row on purpose.
 constexpr size_t kGroupGap = 64;       // As on the device, the second group starts 64 bytes late.
 
-size_t header_at(size_t slot) { return kOrigin + slot * kExpectedPitch + (slot >= 4 ? kGroupGap : 0); }
+size_t header_at(size_t slot, size_t gap = kGroupGap) {
+    return kOrigin + slot * kExpectedPitch + (slot >= 4 ? gap : 0);
+}
 
 // A simulated camera: writes a new frame into the next slot of each group at `fps`, plus heap churn.
 class Sim : public ScanClock {
@@ -31,6 +33,7 @@ public:
         : buf_(buf), fps_(fps), pad_(pad), mirrored_(mirrored), dark_(dark) {}
 
     bool running[2] = {true, true};
+    size_t gap = kGroupGap;
 
     double now() override { return t_; }
 
@@ -50,7 +53,7 @@ public:
     void write_frame(int g) {
         const size_t slot = size_t(g) * 4 + count_[g] % 4;
         count_[g]++;
-        const size_t hdr = header_at(slot);
+        const size_t hdr = header_at(slot, gap);
         const size_t frame = hdr + kHeaderBytes;
         const uint64_t ns = uint64_t(t_ * 1e9);
         memcpy(&buf_[hdr], &ns, 8);
@@ -111,9 +114,10 @@ struct SimLook {
     std::vector<std::string> lines;
 };
 
-SimLook look_at_sim(uint8_t pad, bool mirrored, double fps, size_t dark) {
+SimLook look_at_sim(uint8_t pad, bool mirrored, double fps, size_t dark, size_t gap = kGroupGap) {
     std::vector<uint8_t> buf(16u << 20, 0);
     Sim sim(buf, fps, pad, mirrored, dark);
+    sim.gap = gap;
     // An old but eye-like picture in the heap, which the search must not pick.
     for (size_t y = 0; y < kHeight; y++)
         for (size_t x = 0; x < kWidth; x++)
@@ -212,6 +216,12 @@ TEST_CASE("eye scan: a ring without all slots of a camera is not taken") {
     };
     CHECK(has("groups [0,1,1,1,1]: layout: group boundary before slot 1"));
     CHECK(has("not taken: each camera needs 4 slots"));
+}
+
+TEST_CASE("eye scan: a ring with a wrong frame start for one camera is not taken") {
+    const SimLook r = look_at_sim(0, false, 90.0, 0, 0x8000);
+    CHECK_FALSE(r.found);
+    CHECK(std::string(r.look.stopped_at) == "bad_timestamps");
 }
 
 TEST_CASE("eye scan: the known place is taken with normal and with dark pictures") {

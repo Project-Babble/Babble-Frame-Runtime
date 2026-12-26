@@ -602,6 +602,13 @@ bool discover(const DmaArena &arena, ScanClock &clock, const std::function<void(
         log("not taken: each camera needs 4 slots");
         return false;
     }
+    std::string why;
+    if (both && !check_stamps(arena, exact, clock, &why)) {
+        // A wrong start of one camera gives no pairs, so do not take such a ring.
+        log("not taken: " + why);
+        look->stopped_at = "bad_timestamps";
+        return false;
+    }
     look->both_groups = both;
     look->stopped_at = both ? "" : "one_eye";
     ring.pitch = size_t(pitch);
