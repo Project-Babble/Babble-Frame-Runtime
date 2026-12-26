@@ -13,12 +13,25 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <numeric>
 #include <string>
 #include <vector>
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STBI_NO_SIMD
+#include <stb_image.h>
+#pragma GCC diagnostic pop
 
 using namespace babble;
 using json = nlohmann::json;
@@ -389,6 +402,22 @@ TEST_CASE("a Babble tracker frame decodes to 240x240 grayscale") {
     // The decoder refuses a buffer that is too small and does not overrun it.
     CHECK_FALSE(jpeg::decode_gray(jpg.data(), jpg.size(), px.data(), 100, &w, &h));
     CHECK_FALSE(jpeg::decode_gray(jpg.data(), 10, px.data(), px.size(), &w, &h));
+}
+
+TEST_CASE("the SIMD JPEG decoder agrees with the scalar decoder") {
+    const auto jpg = read_file("babble_tracker_frame.jpg");
+    std::vector<uint8_t> px(240 * 240);
+    int w = 0, h = 0, sw = 0, sh = 0, channels = 0;
+    REQUIRE(jpeg::decode_gray(jpg.data(), jpg.size(), px.data(), px.size(), &w, &h));
+    stbi_uc *scalar = stbi_load_from_memory(jpg.data(), int(jpg.size()), &sw, &sh, &channels, 1);
+    REQUIRE(scalar);
+    REQUIRE(sw == w);
+    REQUIRE(sh == h);
+    int worst = 0;
+    for (size_t i = 0; i < px.size(); i++)
+        worst = std::max(worst, std::abs(int(px[i]) - int(scalar[i])));
+    stbi_image_free(scalar);
+    CHECK(worst <= 1);
 }
 
 TEST_CASE("a JPEG that claims a huge size fails before the decode") {

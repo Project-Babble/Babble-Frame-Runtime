@@ -14,6 +14,9 @@
 #define STBI_NO_STDIO
 #define STBI_NO_LINEAR
 #define STBI_NO_HDR
+#ifdef __aarch64__
+#define STBI_NEON   // stb_image finds SSE2 on its own, but not NEON.
+#endif
 #include <stb_image.h>
 #pragma GCC diagnostic pop
 
