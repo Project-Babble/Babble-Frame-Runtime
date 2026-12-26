@@ -203,7 +203,7 @@ bool Dashboard::create_overlays() {
                                        DashboardView::kThumb, 4);
     });
 
-    if (!gpu_.ready() && !gpu_failed_) {
+    if (options_.gpu && !gpu_.ready() && !gpu_failed_) {
         std::string error;
         bool gpu_ok = false;
         vr_->with_vr([&] { gpu_ok = gpu_.init(DashboardView::kWidth, DashboardView::kHeight, &error); });

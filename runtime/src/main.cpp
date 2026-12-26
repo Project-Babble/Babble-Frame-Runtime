@@ -102,6 +102,7 @@ struct Options {
     bool no_eye = false, no_mouth = false;
     std::string log_level;
     int probe_orientation = 0;
+    bool safe_mode = false;   // The driver shim asks for this after repeated crashes.
 };
 
 void usage() {
@@ -155,6 +156,10 @@ json load(const Options &opt) {
     if (!cl.legacy_output.empty())
         LOG.info("config: the saved output \"%s\" is now the switch of that output, and the other outputs are off",
                  cl.legacy_output.c_str());
+    if (opt.safe_mode) {
+        LOG.warn("config: safe mode after repeated crashes; using the defaults with your on/off switches");
+        cl.config = safe_config(cl.config);
+    }
     json &c = cl.config;
     if (opt.no_eye && c["sources"].contains("eye")) c["sources"]["eye"]["enabled"] = false;
     // The --no-mouth option turns off the Frame mouth cameras and the USB mouth camera.
@@ -338,6 +343,9 @@ int main(int argc, char **argv) {
     Options opt;
     if (!parse_args(argc, argv, &opt))
         return 2;
+    // These are variables and not options because a build that does not know them must still start.
+    opt.safe_mode = getenv("BABBLE_SAFE_MODE") != nullptr;
+    const bool rolled_back = getenv("BABBLE_ROLLED_BACK") != nullptr;
     setvbuf(stderr, nullptr, _IOLBF, 0);
     crash::install();
 
@@ -724,6 +732,7 @@ int main(int argc, char **argv) {
             ui::Dashboard::Options o;
             o.fonts_dir = paths::resource_dir() / "fonts";
             o.icons_dir = paths::resource_dir() / "icons";
+            o.gpu = !opt.safe_mode;
             o.width_m = dcfg.value("width_m", o.width_m);
             o.state = &state;
             o.mouth_tracking_id = mouth_tracking_id;
@@ -1435,6 +1444,11 @@ int main(int argc, char **argv) {
             // The Outputs page has a row for each output module, and the front page shows the first one that is on.
             st.pc_address = cfg.value("pc_address", "");
             st.output_error = output_error;
+            if (opt.safe_mode)
+                st.notices.push_back("Safe mode after repeated crashes: your settings are not in use. Restart Runtime tries them "
+                                     "again.");
+            if (rolled_back)
+                st.notices.push_back("The last update crashed at each start, so the build before it runs again.");
             if (!save_error.empty())
                 st.notices.push_back("Settings are not saved: " + save_error);
             int outputs_on = 0;

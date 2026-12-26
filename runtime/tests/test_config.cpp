@@ -341,6 +341,22 @@ TEST_CASE("modules() leaves out entries that would stop the runtime at start") {
     CHECK(modules(cfg, "sinks").empty());
 }
 
+TEST_CASE("the safe config has the defaults with only the switches of the user") {
+    std::string err;
+    const json defaults = *parse_json(kDefaultsJson, &err);
+    json cfg = defaults;
+    cfg["sources"]["eye"]["tracking"] = false;
+    cfg["sources"]["eye"]["poll_interval_us"] = -5;
+    cfg["outputs"]["vrc_native"] = true;
+    cfg["pc_address"] = 7;
+    cfg["sinks"]["mine"] = {{"type", "plugin"}, {"library", "/x.so"}};
+    json want = defaults;
+    want["sources"]["eye"]["tracking"] = false;
+    want["outputs"]["vrc_native"] = true;
+    CHECK(safe_config(cfg) == want);
+    CHECK(safe_config(json()) == defaults);
+}
+
 TEST_CASE("section() reads a config section without inserting it") {
     const json cfg = {{"arbiter", {{"root", "/etc"}}}, {"broken", 5}};
     CHECK(section(cfg, "arbiter").value("root", "") == "/etc");

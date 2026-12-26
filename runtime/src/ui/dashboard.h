@@ -32,6 +32,7 @@ public:
         std::string key = "babble.dashboard";
         std::string name = "Babble";
         float width_m = 1.6f;
+        bool gpu = true;                    // False uploads the image without Vulkan.
         ExpressionState *state = nullptr;   // The source of the eye panel data, or null for no data.
         std::string mouth_tracking_id = "/sources/mouth/tracking";   // The setting that the mouth card switch changes.
         // Fills a newer camera preview and returns true, or returns false if there is none. The dashboard thread

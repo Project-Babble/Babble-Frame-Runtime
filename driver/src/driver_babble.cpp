@@ -20,6 +20,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -44,6 +45,8 @@ constexpr auto kTermGrace = std::chrono::seconds(3);
 constexpr int kMaxBackoffSeconds = 30;
 // A runtime that runs for this time resets the backoff.
 constexpr auto kHealthyUptime = std::chrono::seconds(60);
+// The number of crashes in a row, each before kHealthyUptime, after which the runtime starts in safe mode.
+constexpr int kSafeModeCrashes = 3;
 
 void Log(const char *fmt, ...) {
     char buf[1024];
@@ -161,7 +164,7 @@ public:
 
 private:
     void Loop() {
-        int backoff = 1;
+        int backoff = 1, crashes = 0;
         while (!stop_) {
             auto started = std::chrono::steady_clock::now();
             if (!Spawn()) {
@@ -206,7 +209,15 @@ private:
             pid_ = -1;
 
             if (std::chrono::steady_clock::now() - started >= kHealthyUptime)
+                backoff = 1, crashes = 0;
+            else if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+                crashes = 0;   // The user restarted the runtime.
+            else if (++crashes == kSafeModeCrashes)
                 backoff = 1;
+            const bool safe = crashes >= kSafeModeCrashes;
+            if (safe && !safeMode_)
+                Log("Babble: %d crashes in a row; starting the runtime in safe mode\n", crashes);
+            safeMode_ = safe;
             Log("Babble: restarting runtime in %ds\n", backoff);
             if (Sleep(std::chrono::seconds(backoff)))
                 break;
@@ -228,6 +239,12 @@ private:
         // Prepare all data before fork() because the child must use only async-signal-safe calls.
         const char *argv[] = {exe_.c_str(), nullptr};
         const char *exe = exe_.c_str();
+        std::vector<char *> env;
+        for (char **e = environ; *e; e++)
+            env.push_back(*e);
+        if (safeMode_)
+            env.push_back(const_cast<char *>("BABBLE_SAFE_MODE=1"));
+        env.push_back(nullptr);
         int readFd = fds[0];
 
         pid_t pid = fork();
@@ -258,7 +275,7 @@ private:
             dup2(readFd, kParentFd); // dup2 clears O_CLOEXEC on the new fd.
             // Do not give the vrserver descriptors to the runtime.
             syscall(SYS_close_range, kParentFd + 1, ~0U, 0);
-            execv(exe, const_cast<char *const *>(argv));
+            execve(exe, const_cast<char *const *>(argv), env.data());
             _exit(127);
         }
 
@@ -319,6 +336,7 @@ private:
     std::string logPath_;
     pid_t pid_ = -1;
     int writeFd_ = -1;
+    bool safeMode_ = false;
     std::thread thread_;
     std::mutex mutex_;
     std::condition_variable cv_;

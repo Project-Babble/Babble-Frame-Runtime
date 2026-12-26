@@ -144,6 +144,22 @@ Layer merge_layer(const std::filesystem::path &file, json &config, std::string *
 
 }
 
+json safe_config(const json &cfg) {
+    std::string err;
+    json out = parse_json(kDefaultsJson, &err).value_or(json::object());
+    std::vector<std::string> keep = {"/mouth_source", "/pc_address", "/dashboard/enabled", "/sources/face/camera"};
+    for (const auto &[name, on] : section(out, "outputs").items())
+        keep.push_back("/outputs/" + name);
+    for (const auto &[name, source] : section(out, "sources").items())
+        keep.push_back("/sources/" + name + "/tracking");
+    for (const auto &id : keep) {
+        const json::json_pointer ptr(id);
+        if (cfg.contains(ptr) && out.contains(ptr) && std::string(kind(cfg[ptr])) == kind(out[ptr]))
+            out[ptr] = cfg[ptr];
+    }
+    return out;
+}
+
 json modules(const json &cfg, const char *key) {
     json out = json::object();
     for (const auto &[name, m] : section(cfg, key).items()) {
