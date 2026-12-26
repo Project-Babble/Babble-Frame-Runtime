@@ -578,6 +578,69 @@ TEST_CASE("the outputs page switches modules, picks their settings and asks for 
     CHECK(view.page() == DashboardView::Page::Settings);
 }
 
+TEST_CASE("a long list has parts, and each row can be selected") {
+    DashboardView view;
+    REQUIRE(view.load_fonts(kFonts));
+    Canvas c(DashboardView::kWidth, DashboardView::kHeight);
+    Status s{true, Worn::Yes, on(Health::Working, 120), on(Health::Working, 90)};
+    UsbCamera cam{"a", "Webcam", "1:2"};
+    cam.formats = {{"mjpeg", "MJPEG", {}}};
+    for (int i = 0; i < 14; i++)
+        cam.formats[0].sizes.push_back({160 * (i + 1), 120 * (i + 1), {60, 30, 25, 20, 15, 10, 5}});
+    cam.settings = {"mjpeg", 160, 120, 60, 0, false, false};
+    s.cameras = {cam};
+    for (int i = 0; i < 6; i++) {
+        s.cameras.push_back({"c" + std::to_string(i), "Camera", "x"});
+        s.outputs.push_back({"o" + std::to_string(i), "Output", "", false, false, "", {}});
+    }
+    view.set_options_camera("a");
+    const Point next{DashboardView::kWidth - 56.f - 30, DashboardView::kHeight - 84.f};
+
+    // Collects what the rows of all parts of the list select.
+    auto collect = [&](DashboardView::Page page, float x, auto &&id_of) {
+        std::set<std::string> ids;
+        view.set_page(page);
+        for (int part = 0; part < 5; part++) {
+            view.render(c, s, {}, std::nullopt);
+            for (float y = 130; y < 620; y += 10)
+                if (const std::string id = id_of(view.click({x, y})); !id.empty())
+                    ids.insert(id);
+            view.click(next);
+        }
+        CHECK(view.page() == page);
+        return ids;
+    };
+    CHECK(collect(DashboardView::Page::CameraResolution, 300, [](const auto &r) {
+              return r.output_setting ? r.output_setting->second : std::string();
+          }).size() == 14);
+    CHECK(collect(DashboardView::Page::Cameras, 300, [](const auto &r) {
+              return r.camera ? "id " + *r.camera : std::string();
+          }).size() == 8);   // Automatic and the seven cameras.
+    CHECK(collect(DashboardView::Page::Outputs, DashboardView::kWidth - 110.f, [](const auto &r) {
+              return r.output_setting ? r.output_setting->first : std::string();
+          }).size() == 6);
+
+    // Previous goes back, and another page starts at its first part.
+    view.set_page(DashboardView::Page::CameraResolution);
+    view.render(c, s, {}, std::nullopt);
+    view.click(next);
+    view.render(c, s, {}, std::nullopt);
+    view.click({DashboardView::kWidth - 56.f - 220, next.y});
+    view.render(c, s, {}, std::nullopt);
+    auto first = view.click({300, 175});
+    REQUIRE(first.output_setting);
+    CHECK(nlohmann::json::parse(first.output_setting->second)["width"] == 160);
+
+    // The Frame Rate row has a segment for each rate.
+    view.set_page(DashboardView::Page::CameraOptions);
+    view.render(c, s, {}, std::nullopt);
+    std::set<int> rates;
+    for (float x = 600; x < 1140; x += 10)
+        if (auto r = view.click({x, 534 + 41}); r.output_setting)
+            rates.insert(nlohmann::json::parse(r.output_setting->second)["fps"].get<int>());
+    CHECK(rates.size() == 7);
+}
+
 TEST_CASE("a camera setting shows as a switch on the USB camera page and not on Mouth Tracking") {
     DashboardView view;
     REQUIRE(view.load_fonts(kFonts));

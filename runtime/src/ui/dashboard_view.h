@@ -266,11 +266,11 @@ private:
             Cog, Back, Option, Toggle, Visualizer, Restart, MouthSource, OpenCameras, Camera, Refresh,
             OpenDiagnostics, Verbose, WriteDiagnostics, CapturePrimary, CaptureRemove, Update, OpenOutputs,
             OutputSetting, EditText, OpenEye, OpenMouth, OpenCameraOptions, OpenResolution, OpenEyeSources,
-            OpenEyeModifiers
+            OpenEyeModifiers, ListPage
         } kind;
         Rect rect;
         size_t choice = 0;   // The choice index for Option, or the feed index for Toggle.
-        double value = 0;    // The value for Option, or 1 to turn on for Toggle.
+        double value = 0;    // The value for Option, 1 to turn on for Toggle, or the part of the list for ListPage.
         std::string text{};  // The value for MouthSource, the camera id for Camera, or the setting id.
         std::string json{};  // The new value as JSON text for OutputSetting.
     };
@@ -316,6 +316,8 @@ private:
     void render_icon(Canvas &c, Icon icon, float x, float y, Color color);
     float render_block(Canvas &c, float y, Icon icon, float row_h = 124);   // Returns the left edge of the text.
     bool hovered(const Rect &r) const;
+    // Returns the first and the end index of the rows to draw, and draws Previous and Next if the list has more rows.
+    std::pair<size_t, size_t> list_rows(Canvas &c, size_t count, float space, float row_h);
     // Draws the text in lines of up to max_w from the baseline y, cuts it after max_lines, and returns the next baseline.
     float draw_wrapped(Canvas &c, float x, float y, const std::string &text, float px, float max_w, float line_h,
                        int max_lines, Color color);
@@ -323,6 +325,8 @@ private:
     std::string fit(const Font &f, const std::string &text, float px, float max_w) const;
 
     Page page_ = Page::Home;
+    size_t list_part_ = 0;      // The part of a long list that shows.
+    Page list_page_ = Page::Home;   // The page of that list.
     std::string options_camera_;   // The id of the camera on the camera options pages.
     uint64_t restart_armed_until_ns_ = 0;   // The end of the confirmation time for the restart button.
     uint64_t update_armed_until_ns_ = 0;    // The end of the confirmation time for the update pill.

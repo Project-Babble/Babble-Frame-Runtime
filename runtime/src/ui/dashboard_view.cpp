@@ -228,6 +228,32 @@ std::string DashboardView::fit(const Font &f, const std::string &text, float px,
     return "…";
 }
 
+std::pair<size_t, size_t> DashboardView::list_rows(Canvas &c, size_t count, float space, float row_h) {
+    const size_t per_part = std::max<size_t>(1, size_t(space / row_h));
+    const size_t parts = std::max<size_t>(1, (count + per_part - 1) / per_part);
+    if (list_page_ != page_) {
+        list_page_ = page_;
+        list_part_ = 0;
+    }
+    list_part_ = std::min(list_part_, parts - 1);
+    if (parts > 1) {
+        const float right = float(c.width()) - kMargin, y = float(c.height()) - 116;
+        auto button = [&](float edge, const char *text, size_t part) {
+            Hit h{Hit::ListPage, render_button(c, edge, y, text, false)};
+            h.value = double(part);
+            hits_.push_back(h);
+        };
+        if (list_part_ + 1 < parts)
+            button(right, "Next", list_part_ + 1);
+        const std::string at = std::to_string(list_part_ + 1) + " / " + std::to_string(parts);
+        medium_.draw(c, right - 170, y + 41, at, 24, kMuted);
+        if (list_part_ > 0)
+            button(right - 190, "Previous", list_part_ - 1);
+    }
+    const size_t first = list_part_ * per_part;
+    return {first, std::min(count, first + per_part)};
+}
+
 float DashboardView::draw_wrapped(Canvas &c, float x, float y, const std::string &text, float px, float max_w,
                                   float line_h, int max_lines, Color color) {
     size_t pos = 0;
@@ -925,9 +951,9 @@ void DashboardView::render_outputs(Canvas &c, const Status &s) {
                       21, kMuted);
         y += row_h;
     }
-    for (const OutputModule &m : s.outputs) {
-        if (y + row_h > bottom + 12)
-            break;
+    const auto [first, end] = list_rows(c, s.outputs.size(), bottom + 12 - y, row_h);
+    for (size_t i = first; i < end; i++) {
+        const OutputModule &m = s.outputs[i];
         c.fill_rect({kMargin, y + 4, W - 2 * kMargin, row_h - 12}, kCard, 6);
         const float tx = kMargin + 28;
         const Rect sw{W - kMargin - 16 - 92, y + 36 - d, 92, 52};
@@ -994,9 +1020,9 @@ void DashboardView::render_cameras(Canvas &c, const std::vector<Choice> &choices
         rows.push_back({s.camera, "Selected camera", s.camera + " \u00b7 not connected"});
 
     const float row_h = 92;
-    for (const Row &r : rows) {
-        if (y + row_h > float(c.height()) - 150)
-            break;   // Keep the corner of the cog clear.
+    const auto [first, end] = list_rows(c, rows.size(), float(c.height()) - 150 - y, row_h);   // Keep the cog clear.
+    for (size_t i = first; i < end; i++) {
+        const Row &r = rows[i];
         const Rect box{kMargin, y, W - 2 * kMargin, row_h - 12};
         const bool on = r.id == s.camera;
         c.fill_rect(box, on ? kCardHover : hovered(box) ? kCardHover : kCard, 6);
@@ -1165,15 +1191,15 @@ void DashboardView::render_camera_options(Canvas &c, const Status &s) {
     }
     std::vector<std::string> rates;
     std::vector<int> fps = size ? size->fps : std::vector<int>{};
-    if (fps.size() > 5)
-        fps.resize(5);
+    if (fps.size() > 10)
+        fps.resize(10);
     selected = -1;
     for (size_t k = 0; k < fps.size(); k++) {
         rates.push_back(std::to_string(fps[k]));
         if (fps[k] == cur.fps)
             selected = int(k);
     }
-    segment_row("Frame Rate", rates, selected, 80, [&](size_t k) {
+    segment_row("Frame Rate", rates, selected, std::min(80.0f, 460.0f / float(std::max<size_t>(1, rates.size()))), [&](size_t k) {
         auto n = cur;
         n.fps = fps[k];
         return n;
@@ -1194,9 +1220,9 @@ void DashboardView::render_camera_resolution(Canvas &c, const Status &s) {
         return;
     const float row_h = 80;
     float y = 140;
-    for (const auto &z : f->sizes) {
-        if (y + row_h > float(c.height()) - 130)
-            break;   // Keep the corner of the cog clear.
+    const auto [first, end] = list_rows(c, f->sizes.size(), float(c.height()) - 130 - y, row_h);   // Keep the cog clear.
+    for (size_t i = first; i < end; i++) {
+        const UsbCamera::Size &z = f->sizes[i];
         const Rect box{kMargin, y, W - 2 * kMargin, row_h - 10};
         const bool on = z.width == cam.settings.width && z.height == cam.settings.height;
         c.fill_rect(box, on || hovered(box) ? kCardHover : kCard, 6);
@@ -1355,6 +1381,10 @@ DashboardView::ClickResult DashboardView::click(Point p) {
         case Hit::OpenEyeSources:
         case Hit::OpenEyeModifiers:
             page_ = h.kind == Hit::OpenEyeSources ? Page::EyeSources : Page::EyeModifiers;
+            out.redraw = true;
+            break;
+        case Hit::ListPage:
+            list_part_ = size_t(h.value);
             out.redraw = true;
             break;
         case Hit::Refresh:
