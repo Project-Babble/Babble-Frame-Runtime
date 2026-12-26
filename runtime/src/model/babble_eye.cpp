@@ -306,7 +306,9 @@ void BabbleEye::process(const StereoFrame &sf) {
         if (dsp)
             dsp_->cpu_ran(cpu);
     }
-    preprocess_.add(mono_ns() - t0 - kt.infer1 - kt.prep2 - kt.infer2);   // The flip and the stage 1 resize.
+    // The rest is the flip, the stage 1 resize and, for the DSP, the copy and the wait.
+    const uint64_t total = mono_ns() - t0, inside = kt.infer1 + kt.prep2 + kt.infer2;
+    preprocess_.add(total > inside ? total - inside : 0);
     inference_.add(kt.infer1);
     pupil_preprocess_.add(kt.prep2);
     pupil_inference_.add(kt.infer2);

@@ -150,6 +150,9 @@ bool DspEye::read(uint32_t seq, EyeKit::Result &r, EyeKit::Timing *t) const {
     if (w_[GDoneSeq] != seq)
         return false;
     barrier();
+    // Another guest can take the slot during the wait and answer the same pair.
+    if (!alive())
+        return false;
     float o[2 * kViewOutputs];
     for (uint32_t i = 0; i < 2 * kViewOutputs; i++) {
         const uint32_t bits = w_[kOutputs + i];
@@ -188,9 +191,9 @@ void DspPolicy::opened(uint64_t now) {
     next_open_ns_ = now + p_.reopen_ns;
 }
 
-void DspPolicy::open_failed(uint64_t now, const char *why) {
+void DspPolicy::open_failed(uint64_t now, const char *why, bool rare) {
     set(Mode::Offline, why);
-    next_open_ns_ = now + p_.retry_ns;
+    next_open_ns_ = now + p_.retry_ns * (rare ? 10 : 1);
 }
 
 void DspPolicy::lost(uint64_t now, const char *why) {
@@ -205,8 +208,8 @@ uint64_t DspPolicy::wait_budget(uint64_t period_ns) const {
 }
 
 void DspPolicy::cpu_ran(uint64_t ns) {
-    // Follow a slower run at once and a faster run slowly, so the plan covers the slow runs.
-    cpu_ns_ = ns > cpu_ns_ ? ns : cpu_ns_ - (cpu_ns_ - ns) / 32;
+    // Follow a slower run at once and forget it in a few runs, so one slow run does not stop the use of the DSP.
+    cpu_ns_ = ns > cpu_ns_ ? ns : cpu_ns_ - (cpu_ns_ - ns) / 8;
 }
 
 void DspPolicy::leave_active(uint64_t now, const char *why) {
@@ -278,6 +281,9 @@ bool DspRunner::run(const std::array<img::View, 2> &views, uint64_t arrival_ns, 
                     EyeKit::Timing &kt) {
     const uint64_t now = clock_.now();
     log_share(now);
+    if (now - last_run_ns_ > 500000000ull)
+        policy_.resumed(now);
+    last_run_ns_ = now;
     if (off_) {
         off_ = false;
         note_ = nullptr;
@@ -314,6 +320,7 @@ bool DspRunner::run(const std::array<img::View, 2> &views, uint64_t arrival_ns, 
             done_on_dsp = run_active(views, arrival_ns, period_ns, kr, kt);
         } else {
             // Probing sends the pair without a wait, so the CPU result is never late.
+            round_trip_ns_ = fast_trip_ns_ = 0;   // Measure again in Active, because old round trips can stop its use.
             if (guest_->idle() && !probe_seq_) {
                 probe_seq_ = guest_->submit(views, now);
                 policy_.submitted_idle(now);
@@ -342,7 +349,9 @@ void DspRunner::open(uint64_t now) {
     if (why != error_)
         LOG.info("pipeline %s: no DSP eye guest: %s", name_.c_str(), why.c_str());
     error_ = why;
-    policy_.open_failed(now, wrong ? "wrong eye model" : "no guest");
+    const uint64_t end = clock_.now();
+    // A broker that hangs holds the pipeline, and a wrong guest stays wrong until H2 starts again.
+    policy_.open_failed(end, wrong ? "wrong eye model" : "no guest", wrong || end - now > 20000000ull);
 }
 
 bool DspRunner::run_active(const std::array<img::View, 2> &views, uint64_t arrival_ns, uint64_t period_ns,

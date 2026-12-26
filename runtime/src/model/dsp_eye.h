@@ -108,7 +108,8 @@ public:
     // Returns true if it is time to connect to the broker.
     bool want_open(uint64_t now) const;
     void opened(uint64_t now);
-    void open_failed(uint64_t now, const char *why = "no guest");
+    // The next connect comes ten times later if `rare`, for a connect that costs too much to repeat each second.
+    void open_failed(uint64_t now, const char *why = "no guest", bool rare = false);
     void lost(uint64_t now, const char *why);
 
     // Returns the longest wait from the frame arrival so that the pair, even on the CPU, ends before the frame after next.
@@ -116,6 +117,8 @@ public:
     uint64_t deadline(uint64_t arrival_ns, uint64_t period_ns) const { return arrival_ns + wait_budget(period_ns); }
     void cpu_ran(uint64_t ns);
 
+    // The caller reports the first pair after a pause, because a pause is not a time without results.
+    void resumed(uint64_t now) { in_time_ns_ = now; }
     // The caller reports each pair that it sends while the guest had no other pair.
     void submitted_idle(uint64_t now) { progress_ns_ = now; }
     // The caller reports each time the finished sequence number of the guest changes.
@@ -190,6 +193,7 @@ private:
     uint32_t probe_seq_ = 0, missed_seq_ = 0, seen_done_ = 0;
     uint64_t log_ns_ = 0, mode_log_ns_ = 0, round_trip_ns_ = 0;   // The average time from submit to result.
     uint64_t fast_trip_ns_ = 0;   // The round trip of the fastest recent pairs.
+    uint64_t last_run_ns_ = 0;
     DspPolicy::Mode shown_mode_ = DspPolicy::Mode::Offline, logged_mode_ = DspPolicy::Mode::Offline;
     std::array<uint64_t, 6> logged_{};
     // The state that other threads read, where a share of -1 means that no full minute passed.

@@ -33,6 +33,7 @@ struct ModelGuest : DspGuest {
     std::function<uint64_t(uint64_t start)> finish;   // This gives the finish time of a pair that starts at start.
     bool broker = true, magic = true, mapped = false, bad = false, wrong = false;
     int opens = 0;
+    uint64_t open_ns = 0;       // The time that a connect takes.
     uint64_t reported_ns = 0;   // The guest time to report, or 0 for the real time.
     mutable uint32_t done = 0, cur = 0, waiting = 0;
     mutable uint64_t cur_start = 0, cur_end = 0, last_ns = 0;
@@ -55,6 +56,7 @@ struct ModelGuest : DspGuest {
     }
     Open open(const std::string &, std::string *why) override {
         opens++;
+        *clock += open_ns;
         mapped = broker && magic && !wrong;
         if (!mapped)
             *why = "no broker";
@@ -142,13 +144,13 @@ TEST_CASE("dsp policy: the wait leaves room for the CPU at every camera rate") {
     CHECK(p.deadline(100 * kMs, period_of(72)) == 100 * kMs + 2 * period_of(72) - 4 * kMs);
 }
 
-TEST_CASE("dsp policy: the CPU plan follows a slow run at once and a fast run slowly") {
+TEST_CASE("dsp policy: the CPU plan follows a slow run at once and forgets it in a few runs") {
     DspPolicy p;
     p.cpu_ran(6 * kMs);
     CHECK(p.cpu_ns() == 6 * kMs);
     p.cpu_ran(kMs);
     CHECK(p.cpu_ns() > 5 * kMs);
-    for (int i = 0; i < 400; i++)
+    for (int i = 0; i < 40; i++)
         p.cpu_ran(kMs);
     CHECK(p.cpu_ns() < kMs + kMs / 10);
 }
@@ -553,15 +555,67 @@ TEST_CASE("dsp runner: a guest for another eye model is never used and the setti
     CHECK(s.runner.state_line(s.now) == line);
     CHECK(s.runner.state_line(s.now, "H2 is starting.") == line);
     // The right guest is used soon after it starts, and a change back to a wrong one stops the use at once.
+    CHECK(s.guest->opens == 1);   // The broker logs each connect, so BFR asks only once in 10 s.
     s.guest->wrong = false;
-    s.run(72, 8000 * kMs);
+    s.run(72, 12000 * kMs);
     CHECK(s.runner.policy().mode() == Mode::Active);
     CHECK(s.runner.state_line(s.now) == "On the DSP now.");
     const uint64_t before = s.on_dsp();
     s.guest->wrong = true;
-    s.run(72, 10000 * kMs);
+    s.run(72, 14000 * kMs);
     CHECK(s.on_dsp() == before);
     CHECK(s.runner.state_line(s.now) == line);
+}
+
+TEST_CASE("dsp runner: one late pair after a pause does not leave the DSP") {
+    Sim s;
+    s.run(72, 3000 * kMs);
+    REQUIRE(s.runner.policy().mode() == Mode::Active);
+    // The headset is off for 10 s, and the first pair after that is late.
+    s.now += 10000 * kMs;
+    const uint64_t from = s.now;
+    s.guest->finish = [from](uint64_t t) { return t + (t < from + 5 * kMs ? 40 : 5) * kMs; };
+    s.run(72, from + 2000 * kMs);
+    CHECK(s.runner.policy().mode() == Mode::Active);
+    CHECK(s.runner.counts().mode_changes.get() == 2);
+}
+
+TEST_CASE("dsp runner: long round trips at a low camera rate do not block a fast guest at a high rate") {
+    Sim s;
+    s.guest->finish = [](uint64_t t) { return t + 22 * kMs; };
+    s.run(30, 5000 * kMs);
+    REQUIRE(s.runner.policy().mode() == Mode::Active);
+    s.guest->finish = [](uint64_t t) { return t + 5 * kMs; };
+    s.run(90, 10000 * kMs);
+    const uint64_t before = s.on_dsp();
+    s.run(90, 20000 * kMs);
+    CHECK(s.runner.policy().mode() == Mode::Active);
+    CHECK(s.on_dsp() - before > 890);
+}
+
+TEST_CASE("dsp runner: one slow run on the CPU does not leave the DSP") {
+    for (double cpu : {15.0, 26.0}) {
+        CAPTURE(cpu);
+        Sim s;
+        s.guest->finish = [](uint64_t t) { return t + (t > 5010 * kMs && t < 5020 * kMs ? 40 : 11) * kMs; };
+        s.run(72, 5010 * kMs);
+        s.cpu_ns = uint64_t(cpu * kMs);
+        s.run(72, 5020 * kMs);
+        s.cpu_ns = 1300000;
+        const uint64_t missed = s.runner.counts().missed.get();
+        s.run(72, 10000 * kMs);
+        MESSAGE(cpu, " ms on the CPU: ", s.runner.counts().missed.get() - missed, " more missed pairs");
+        CHECK(s.runner.counts().mode_changes.get() == 2);
+        CHECK(s.runner.counts().missed.get() - missed <= 12);
+    }
+}
+
+TEST_CASE("dsp runner: a broker that hangs costs few camera frames") {
+    Sim s;
+    s.guest->broker = false;
+    s.guest->open_ns = 100 * kMs;
+    s.run(72, 60000 * kMs);
+    CHECK(s.drops <= 50);
 }
 
 TEST_CASE("dsp eye: a broker that sends nothing holds the caller for only a short time") {
@@ -773,6 +827,11 @@ TEST_CASE("dsp eye: a pair goes through the wire and comes back with its result"
     CHECK(r.mm == std::array<double, 2>{5, 11});
     CHECK(d.idle());
     CHECK(d.guest_ns() > kMs);
+    // A result of another guest is refused, also for the right pair.
+    g.w[DspEye::GModelLo] = 0;
+    CHECK_FALSE(d.read(seq, r, nullptr));
+    g.w[DspEye::GModelLo] = uint32_t(kModel);
+    CHECK(d.read(seq, r, nullptr));
     // A second connection starts after the last sequence number.
     DspEye d2(kModel);
     REQUIRE(d2.open(g.path, &why) == DspGuest::Open::Ok);
