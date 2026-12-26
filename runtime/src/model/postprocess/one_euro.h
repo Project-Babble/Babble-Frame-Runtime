@@ -20,7 +20,7 @@ struct OneEuroParams {
 // Get the filter parameters from a pipeline option, or nullopt if the option is false.
 std::optional<OneEuroParams> one_euro_params(const nlohmann::json &v, const OneEuroParams &defaults);
 
-// This filter applies one set of parameters to n channels. A NaN or infinite sample counts as the last filtered value.
+// This filter applies one set of parameters to n channels, and a NaN or infinite sample counts as the last value.
 class OneEuro {
 public:
     explicit OneEuro(size_t n = 1, OneEuroParams p = {});

@@ -17,8 +17,7 @@ namespace babble::uvc {
 class Camera {
 public:
     ~Camera();
-    // Opens the device, sets the nearest mode that the camera offers, and starts the stream. It fails early when stop
-    // becomes true.
+    // Opens the device, sets the nearest mode that the camera offers, and starts the stream, but fails early on stop.
     bool open(const usb::Found &dev, const Mode &want, std::string *error, const std::atomic<bool> *stop = nullptr);
     // Calls on_frame for each complete frame in format() and returns false if the camera is gone or failed.
     bool read(int timeout_ms, const std::function<void(const uint8_t *, size_t)> &on_frame, std::string *error);

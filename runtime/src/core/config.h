@@ -54,8 +54,7 @@ std::string migrate_output_choice(json &config, const std::vector<const json *> 
 // default horizontal flip of the Babble tracker, unless a layer already sets that. Returns true if it moved a value.
 bool migrate_face_mirror(json &config, const std::vector<const json *> &layers);
 
-// Resets the eye crops and the pupil crop if they have the exact default of a version before 1.4, which does not fit the
-// eye image and models of now, and returns the keys that it reset.
+// Resets the eye and pupil crops that have the exact default of a version before 1.4, and returns their keys.
 std::vector<std::string> reset_old_defaults(json &config, const json &defaults);
 
 // Resets each key of cfg that has a JSON kind different from defaults, and returns the keys that it reset.
@@ -67,8 +66,7 @@ std::vector<std::string> changed_settings(const json &from, const json &to, cons
 // Returns a config section, or an empty object if the section is missing, and never inserts like operator[].
 const json &section(const json &cfg, const char *key);
 
-// Returns the defaults for a start after repeated crashes, and keeps from cfg only which tracking and outputs are on, the
-// PC address and the USB camera choice.
+// Returns the defaults with only the on/off switches, the PC address and the USB camera choice of cfg.
 json safe_config(const json &cfg);
 
 // Returns the modules in a config section such as "sinks", and logs and leaves out each entry that is not a module.

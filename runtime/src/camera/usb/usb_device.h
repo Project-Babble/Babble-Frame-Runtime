@@ -67,8 +67,7 @@ class StreamReader {
 public:
     virtual ~StreamReader() = default;
     virtual bool start(std::string *error) = 0;
-    // Sends the data of completed transfers to on_data, and returns false if the device is gone or failed. A lost
-    // transfer or packet calls on_data with nullptr and 0.
+    // Sends completed data to on_data, or nullptr and 0 for a lost part, and returns false if the device failed.
     virtual bool wait(int timeout_ms, const std::function<void(const uint8_t *, size_t)> &on_data,
                       std::string *error) = 0;
     virtual void stop() = 0;

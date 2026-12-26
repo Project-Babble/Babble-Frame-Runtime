@@ -43,8 +43,7 @@ public:
     // twice the stage 2 input. lags are the history lags in seconds of a temporal stage 1.
     bool load(const std::filesystem::path &stage1, const std::filesystem::path &stage2, uint32_t crop_px = 0,
               std::vector<double> lags = {0.1, 0.25});
-    // Run both stages on two canonical views of the same size. t_ns is the capture time, for the history. Returns false
-    // if a model fails or gives a NaN.
+    // Run both stages on two views of the same size at the capture time t_ns, and return false for a failure or a NaN.
     bool run(const std::array<img::View, 2> &views, Result &r, uint64_t t_ns, Timing *t = nullptr);
     // Forget the history of a temporal stage 1, for example when the wearer changes.
     void reset_history();

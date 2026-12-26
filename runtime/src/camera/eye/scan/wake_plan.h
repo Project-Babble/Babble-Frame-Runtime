@@ -45,8 +45,7 @@ public:
         }
     }
 
-    // How long to sleep at `now`. `busy` is true while a frame is not complete, and `have` shows the cameras whose
-    // frame waits for its partner.
+    // How long to sleep, while `busy` shows a frame that is not complete and `have` a frame that waits for its partner.
     uint64_t sleep(uint64_t now, bool busy, const bool have[2]) {
         slept_ = full_sleep_ = false;
         if (busy)

@@ -55,9 +55,7 @@ private:
     int run_ = 0;   // The number of frames in a row that are not recent but follow each other.
 };
 
-// Finds new frames from the slot headers alone, one cache line each, and reads the pixels only of a slot whose header
-// changed. The order in which the header and the pixels are written is not known, so a changed slot must also stay the
-// same for one poll and during the copy.
+// Finds new frames from the slot headers alone, and a changed slot must stay the same for one poll and during the copy.
 class SlotWatcher {
 public:
     void reset(const DmaArena &arena, const std::vector<size_t> &off) {
@@ -99,8 +97,7 @@ public:
     uint64_t stamp(size_t k) const { return header_stamp(&headers_[k * kHeaderBytes]); }
     uint64_t changed_ns(size_t k) const { return slots_[k].changed_ns; }
 
-    // The first call for a changed slot takes its fingerprint, and later calls are true after `quiet_ns`. Then copy the
-    // frame and call confirm().
+    // The first call for a changed slot takes its fingerprint, and a later call is true when the frame can be copied.
     bool ready(const DmaArena &arena, size_t k, uint64_t now_ns, uint64_t quiet_ns) {
         Slot &s = slots_[k];
         if (s.have_fp)
@@ -152,8 +149,7 @@ private:
     std::vector<size_t> order_;
 };
 
-// One camera's frame rate from its timestamps over the last 2 s. Starts again when the frames stop for 1 s, and when two
-// gaps in a row show another rate.
+// One camera's frame rate over the last 2 s, which starts again after 1 s without frames or after two gaps of a new rate.
 class CamRate {
 public:
     static constexpr uint64_t kWindowNs = 2000000000ull;
