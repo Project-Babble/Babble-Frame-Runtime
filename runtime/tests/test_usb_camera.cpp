@@ -1,6 +1,7 @@
 // These tests run the USB camera code against a simulated usbfs device.
 #include <doctest/doctest.h>
 
+#include "camera/usb/babble_usb_source.h"
 #include "camera/usb/uvc_camera.h"
 
 #include <cerrno>
@@ -128,6 +129,46 @@ TEST_CASE("a frame with a lost isochronous packet is dropped") {
     REQUIRE(cam.read(1, [&](const uint8_t *d, size_t n) { frames.emplace_back(d, d + n); }, &err));
     CHECK(frames == std::vector<std::vector<uint8_t>>{{4, 5}});
     CHECK(cam.dropped() == 1);
+}
+
+TEST_CASE("a camera that stops sending or decoding is found") {
+    constexpr uint64_t s = 1'000'000'000ull;
+    StreamWatch slow(100 * s);
+    CHECK_FALSE(slow.fault(104 * s));   // The first frame can take longer.
+    CHECK(slow.fault(106 * s));
+
+    StreamWatch w(100 * s);
+    w.frame(101 * s);
+    w.decoded(101 * s, true);
+    CHECK_FALSE(w.fault(102 * s));
+    CHECK(w.fault(104 * s));
+    // Frames that nothing decodes, because of the rate limit, are not a fault.
+    for (uint64_t t = 104; t < 110; t++)
+        w.frame(t * s);
+    CHECK_FALSE(w.fault(110 * s));
+    // One bad frame is not a fault, but only bad frames are.
+    w.decoded(110 * s, false);
+    w.decoded(111 * s, true);
+    w.frame(113 * s);
+    CHECK_FALSE(w.fault(113 * s));
+    w.decoded(113 * s, false);
+    w.frame(116 * s);
+    w.decoded(116 * s, false);
+    CHECK(w.fault(116 * s));
+}
+
+TEST_CASE("a read returns when each transfer fails at once") {
+    FakeCamera fake("babble_tracker_descriptors.bin");
+    uvc::Camera cam;
+    std::string err;
+    REQUIRE_MESSAGE(cam.open(fake.found, {uvc::FormatKind::Mjpeg, 240, 240, 30}, &err), err);
+    int transfers = 0;
+    fake.complete = [&](usbdevfs_urb &urb) {
+        urb.status = -EPROTO;
+        return ++transfers < 1000;
+    };
+    REQUIRE(cam.read(1, [](const uint8_t *, size_t) {}, &err));
+    CHECK(transfers == 4);
 }
 
 TEST_CASE("an isochronous transfer is short at each bus speed") {

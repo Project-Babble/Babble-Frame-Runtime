@@ -239,7 +239,8 @@ bool BulkReader::wait(int timeout_ms, const std::function<void(const uint8_t *, 
             *error = "device disconnected";
         return false;
     }
-    for (;;) {
+    // A failed transfer can complete at once again, so stop after each transfer had one turn.
+    for (size_t n = 0; n < urbs_.size(); n++) {
         usbdevfs_urb *urb = nullptr;
         if (ioctl(dev_.fd(), USBDEVFS_REAPURBNDELAY, &urb) != 0) {
             if (errno == EAGAIN)
@@ -268,6 +269,7 @@ bool BulkReader::wait(int timeout_ms, const std::function<void(const uint8_t *, 
             return false;
         }
     }
+    return true;
 }
 
 void BulkReader::stop() {
@@ -351,7 +353,8 @@ bool IsoReader::wait(int timeout_ms, const std::function<void(const uint8_t *, s
             *error = "device disconnected";
         return false;
     }
-    for (;;) {
+    // A failed transfer can complete at once again, so stop after each transfer had one turn.
+    for (size_t n = 0; n < urbs_.size(); n++) {
         usbdevfs_urb *urb = nullptr;
         if (ioctl(dev_.fd(), USBDEVFS_REAPURBNDELAY, &urb) != 0) {
             if (errno == EAGAIN)
@@ -383,6 +386,7 @@ bool IsoReader::wait(int timeout_ms, const std::function<void(const uint8_t *, s
             return false;
         }
     }
+    return true;
 }
 
 void IsoReader::stop() {

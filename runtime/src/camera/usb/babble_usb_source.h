@@ -21,6 +21,30 @@
 
 namespace babble {
 
+// Finds a camera that stopped sending frames, or that sends only frames that do not decode.
+class StreamWatch {
+public:
+    explicit StreamWatch(uint64_t now_ns) : last_frame_ns_(now_ns) {}
+    void frame(uint64_t now_ns) { last_frame_ns_ = now_ns; }
+    void decoded(uint64_t now_ns, bool ok) {
+        works_ = works_ || ok;
+        bad_since_ns_ = ok ? 0 : bad_since_ns_ ? bad_since_ns_ : now_ns;
+    }
+    // Returns the reason to restart the camera, or nullptr if it works.
+    const char *fault(uint64_t now_ns) const {
+        const uint64_t limit_ns = works_ ? 2'000'000'000ull : 5'000'000'000ull;   // Some cameras start slowly.
+        if (now_ns > last_frame_ns_ + limit_ns)
+            return "the camera sends no frames";
+        if (bad_since_ns_ && now_ns > bad_since_ns_ + limit_ns)
+            return "the frames of the camera do not decode";
+        return nullptr;
+    }
+
+private:
+    uint64_t last_frame_ns_, bad_since_ns_ = 0;
+    bool works_ = false;
+};
+
 // A USB mouth camera that the source streams through usbfs, because the kernel of the Frame has no uvcvideo
 // driver. Each camera has its own settings under "cameras", keyed by usb::device_id().
 class BabbleUsbSource : public ITrackingSource {
@@ -77,7 +101,8 @@ private:
     std::optional<usb::Found> pick() const;
     bool start(const usb::Found &dev);
     void stop(const char *why);
-    void run(usb::Found dev, uvc::Mode mode);
+    // Streams until stop_ and returns false after an error, which it writes to thread_error_.
+    bool run(usb::Found dev, uvc::Mode mode);
     // Applies one camera setting, such as "cameras/<id>" with an object or "cameras/<id>/rotate" with a value.
     bool set_camera_option(const std::string &key, const nlohmann::json &value);
 
@@ -115,7 +140,7 @@ private:
     std::thread thread_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> failed_{false};
-    std::atomic<bool> opened_{false};   // True after the thread opened the camera.
+    std::atomic<bool> working_{false};   // True after the first decoded frame.
     std::string thread_error_;   // The thread writes this before it sets failed_.
 
     State state_ = State::Disabled;

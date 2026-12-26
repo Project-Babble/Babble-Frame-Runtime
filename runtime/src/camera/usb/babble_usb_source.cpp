@@ -108,7 +108,7 @@ SourceActivity BabbleUsbSource::activity() const {
     switch (state_) {
     case State::Disabled: return SourceActivity::Off;
     case State::Waiting: return SourceActivity::Starting;
-    case State::Streaming: return opened_ ? SourceActivity::Streaming : SourceActivity::Starting;
+    case State::Streaming: return working_ ? SourceActivity::Streaming : SourceActivity::Starting;
     case State::Backoff: return SourceActivity::Fault;
     case State::Paused: return tracking_ ? SourceActivity::Paused : SourceActivity::Off;
     }
@@ -258,12 +258,12 @@ bool BabbleUsbSource::start(const usb::Found &dev) {
     pool_ = FramePool::create_owned(6, pool_pixels_);
     stop_ = false;
     failed_ = false;
-    opened_ = false;
+    working_ = false;
     limiter_.reset();
     active_id_ = usb::device_id(dev);
     thread_ = start_thread(thread_spec_, [this, dev, mode = s.mode] {
         try {
-            run(dev, mode);
+            failed_ = !run(dev, mode);   // The camera is closed here, so the main thread does not wait for that.
         } catch (const std::exception &e) {   // An example is a failed allocation, which must not end the runtime.
             thread_error_ = usb::device_label(dev) + ": " + e.what();
             failed_ = true;
@@ -344,15 +344,13 @@ void BabbleUsbSource::make_preview(const std::string &camera, const uint8_t *gra
     preview_.seq++;
 }
 
-void BabbleUsbSource::run(usb::Found dev, uvc::Mode mode) {
+bool BabbleUsbSource::run(usb::Found dev, uvc::Mode mode) {
     uvc::Camera cam;
     std::string err;
     if (!cam.open(dev, mode, &err)) {
         thread_error_ = "cannot open " + usb::device_label(dev) + ": " + err;
-        failed_ = true;
-        return;
+        return false;
     }
-    opened_ = true;
     const auto &p = cam.negotiated();
     const std::string transfer = cam.iso() ? "isochronous alt " + std::to_string(cam.iso_alt()) : "bulk";
     LOG.info("%s: streaming %s (%s, %s): %s %ux%u at %.0f fps, %s", name_.c_str(), usb::device_label(dev).c_str(),
@@ -362,6 +360,7 @@ void BabbleUsbSource::run(usb::Found dev, uvc::Mode mode) {
     const std::string camera_id = usb::device_id(dev);
     const uint16_t fw = cam.frame_size().width, fh = cam.frame_size().height;
 
+    StreamWatch watch(mono_ns());
     uint32_t seq = 0;
     uint64_t last_dropped = 0;
     // Log a stream report at debug level each 10 s.
@@ -370,6 +369,7 @@ void BabbleUsbSource::run(usb::Found dev, uvc::Mode mode) {
         const bool ok = cam.read(200, [&](const uint8_t *data, size_t size) {
             const uint64_t now = mono_ns();
             frames_.tick();
+            watch.frame(now);
             frames_in++;
             bytes_in += size;
             // The frame tap gets all frames, but tracking gets only the frames that the limiter accepts.
@@ -392,16 +392,20 @@ void BabbleUsbSource::run(usb::Found dev, uvc::Mode mode) {
             if (!rotate && !flip_h && !flip_v) {
                 if (!uvc::to_gray(format, data, size, fw, fh, dst, pool_pixels_, &w, &h)) {
                     undecodable_.add();
+                    watch.decoded(now, false);
                     return;
                 }
             } else {
                 scratch_[0].resize(pool_pixels_);
                 if (!uvc::to_gray(format, data, size, fw, fh, scratch_[0].data(), pool_pixels_, &w, &h)) {
                     undecodable_.add();
+                    watch.decoded(now, false);
                     return;
                 }
                 transform(scratch_, w, h, rotate, flip_h, flip_v, dst, &w, &h);
             }
+            watch.decoded(now, true);
+            working_.store(true, std::memory_order_relaxed);
             if (want_preview) {
                 make_preview(camera_id, dst, w, h);
                 preview_next_ns_ = now + 1'000'000'000ull / kPreviewFps;
@@ -427,7 +431,8 @@ void BabbleUsbSource::run(usb::Found dev, uvc::Mode mode) {
             frames_kept++;
             out_.put(std::move(sf));
         }, &err);
-        if (const uint64_t t = mono_ns(); t >= report_at) {
+        const uint64_t t = mono_ns();
+        if (t >= report_at) {
             LOG.debug("%s: %llu frames in 10 s (%.1f KB avg), %llu passed on, %llu dropped in reassembly", name_.c_str(),
                       (unsigned long long)frames_in, frames_in ? double(bytes_in) / 1024.0 / double(frames_in) : 0.0,
                       (unsigned long long)frames_kept, (unsigned long long)cam.dropped());
@@ -440,10 +445,14 @@ void BabbleUsbSource::run(usb::Found dev, uvc::Mode mode) {
         }
         if (!ok) {
             thread_error_ = err;
-            failed_ = true;
-            return;
+            return false;
+        }
+        if (const char *fault = watch.fault(t)) {
+            thread_error_ = fault;
+            return false;
         }
     }
+    return true;
 }
 
 void BabbleUsbSource::tick(uint64_t now) {
@@ -466,7 +475,7 @@ void BabbleUsbSource::tick(uint64_t now) {
             state_ = State::Paused;
             return;
         }
-        if (opened_ && backoff_ns_) {   // The camera works again, so the next failure starts at the minimum backoff.
+        if (working_ && backoff_ns_) {   // The camera works again, so the next failure starts at the minimum backoff.
             backoff_ns_ = 0;
             last_error_.clear();
         }
