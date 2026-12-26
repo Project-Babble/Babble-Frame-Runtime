@@ -183,6 +183,8 @@ LinkSink::LinkSink(const nlohmann::json &cfg, SinkDeps deps)
         else if (std::find(hosts_.begin(), hosts_.end(), ntohl(a.s_addr)) == hosts_.end())
             hosts_.push_back(ntohl(a.s_addr));
     }
+    if (in_addr a{}; inet_pton(AF_INET, cfg.value("pc_address", "").c_str(), &a) == 1)
+        pc_address_ = ntohl(a.s_addr);
     const auto beacon_s = cfg.value("beacon_s", std::vector<double>{2, 5});
     if (beacon_s.size() == 2) {
         beacon_searching_ns_ = seconds_ns(beacon_s[0]);
@@ -485,14 +487,19 @@ void LinkSink::handle(Path *path, const link::Message &m, const sockaddr_in &fro
                       ip_string(from).c_str());
             return;
         }
-        // Keep the current module while it is reachable.
+        // Keep the current module while it is reachable, unless the user chose the address of another one.
+        const bool preferred = pc_address_ == ntohl(from.sin_addr.s_addr);
         const bool current_alive =
             std::any_of(paths_.begin(), paths_.end(), [&](const auto &p) { return alive(*p, now); });
         if (m.mid != module_mid_) {
-            if (current_alive)
+            if (current_alive && (!preferred || module_preferred_))
                 return;
+            if (current_alive && active_)
+                send(active_->sock->fd, active_->peer, base("bye"));
             module_mid_ = m.mid;
             module_name_ = m.name;
+            module_preferred_ = false;
+            rx_last_.reset();   // Each module has its own count.
             {
                 std::lock_guard lock(status_mutex_);
                 claims_eye_.reset();
@@ -502,6 +509,7 @@ void LinkSink::handle(Path *path, const link::Message &m, const sockaddr_in &fro
             LOG.info("%s: found VRCFT module \"%s\" at %s via %s", name_.c_str(), m.name.c_str(),
                      ip_string(from).c_str(), path->kind.c_str());
         }
+        module_preferred_ |= preferred;
         const bool fresh = !path->has_peer || path->mid != m.mid ||
                            path->peer.sin_addr.s_addr != from.sin_addr.s_addr || path->peer.sin_port != from.sin_port;
         path->has_peer = true;

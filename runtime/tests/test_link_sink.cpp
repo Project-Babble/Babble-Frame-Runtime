@@ -71,7 +71,7 @@ struct FakeModule {
     std::set<std::string> data_addresses;
     uint64_t rx = 0;                      // The number of data datagrams that the module received.
     int data_messages = 0;
-    int beacons = 0;
+    int beacons = 0, byes = 0;
     sockaddr_in headset{};                // The address that sent the last beacon.
     std::optional<bool> ping_eye, ping_face;   // These are the tracking flags of the last ping.
     std::optional<bool> claims_eye, claims_face, restart;   // The pongs report these claims.
@@ -122,7 +122,10 @@ struct FakeModule {
             auto m = n > 0 ? link::decode(buf, size_t(n)) : std::nullopt;
             if (!m)
                 continue;
-            if (m->type == "beacon") {
+            if (m->type == "bye") {
+                std::lock_guard lock(mutex);
+                byes++;
+            } else if (m->type == "beacon") {
                 {
                     std::lock_guard lock(mutex);
                     beacons++;
@@ -176,6 +179,10 @@ struct FakeModule {
         claims_eye = eye;
         claims_face = face;
         restart = restart_needed;
+    }
+    int bye_count() {
+        std::lock_guard lock(mutex);
+        return byes;
     }
     bool ping_flags(bool eye, bool face) {
         std::lock_guard lock(mutex);
@@ -542,4 +549,48 @@ TEST_CASE("link: the data follows the module to a new address while the link liv
     state.update(std::span(&v, 1));
     CHECK(eventually([&] { return after.got_data("/jawOpen"); }));
     sink.stop();
+}
+
+TEST_CASE("link: the PC address chooses the PC, and without it the first PC stays") {
+    FakeModule first;
+    FakeModule chosen(INADDR_LOOPBACK + 8, first.control_port, "module-2", "Chosen PC");   // This PC is at 127.0.0.9.
+    ExpressionState state;
+    StatsRegistry stats;
+    const json threads = json::object();
+    const SignalId jaw = state.add_signal("jawOpen");
+    std::pair<SignalId, Signal> v{jaw, Signal{0.5f, 1.0f, 1}};
+    state.update(std::span(&v, 1));
+
+    SUBCASE("an address") {
+        chosen.answer_beacons = false;
+        json cfg = fast_config(first.control_port);
+        cfg["pc_address"] = "127.0.0.9";
+        LinkSink sink(cfg, SinkDeps{"pc", threads, state, stats});
+        sink.set_interface_source(two_paths);
+        REQUIRE(sink.start());
+        CHECK(eventually([&] { return sink.status().module == "Test PC"; }));   // Only this PC answers now.
+        chosen.answer_beacons = true;
+        CHECK(eventually([&] { return sink.status().module == "Chosen PC"; }));
+        CHECK(eventually([&] { return chosen.got_data("/jawOpen"); }));
+        CHECK(eventually([&] { return first.bye_count() == 1; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));   // The first PC still answers each beacon.
+        CHECK(sink.status().module == "Chosen PC");
+        CHECK(chosen.bye_count() == 0);
+        sink.stop();
+    }
+    SUBCASE("no address") {
+        chosen.answer_beacons = false;
+        json cfg = fast_config(first.control_port);
+        cfg["pc_address"] = "";
+        cfg["hosts"] = {"127.0.0.9"};
+        LinkSink sink(cfg, SinkDeps{"pc", threads, state, stats});
+        sink.set_interface_source(two_paths);
+        REQUIRE(sink.start());
+        CHECK(eventually([&] { return sink.status().module == "Test PC"; }));
+        chosen.answer_beacons = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        CHECK(sink.status().module == "Test PC");
+        CHECK(first.bye_count() == 0);
+        sink.stop();
+    }
 }

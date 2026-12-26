@@ -114,6 +114,7 @@ private:
     std::vector<std::string> path_order_;
     std::map<std::string, std::string> interface_kinds_;
     std::vector<uint32_t> hosts_;
+    std::optional<uint32_t> pc_address_;   // The PC that the user chose, or empty to use the first one that answers.
     uint64_t beacon_searching_ns_ = 2'000'000'000, beacon_connected_ns_ = 5'000'000'000;
     uint64_t ping_ns_ = 1'000'000'000, timeout_ns_ = 3'000'000'000;
     std::string display_name_, sid_;
@@ -126,6 +127,7 @@ private:
     std::vector<std::unique_ptr<Path>> paths_;
     std::string module_mid_;           // The linked module, or "" if there is none.
     std::string module_name_;
+    bool module_preferred_ = false;    // True if the linked module answered from pc_address_.
     Path *active_ = nullptr;
     uint64_t seq_ = 0, next_beacon_ns_ = 0, next_ping_ns_ = 0, next_scan_ns_ = 0, last_query_beacon_ns_ = 0;
 
