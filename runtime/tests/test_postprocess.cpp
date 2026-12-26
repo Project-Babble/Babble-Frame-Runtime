@@ -7,8 +7,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <random>
+#include <vector>
 
 using namespace babble;
 using json = nlohmann::json;
@@ -210,6 +213,21 @@ TEST_CASE("percentile matches numpy linear interpolation") {
     CHECK(eye::median({4, 1, 2, 3}) == 2.5);
     CHECK(eye::percentile({1, 2, 3, 4, 5}, 25) == doctest::Approx(2.0));
     CHECK(eye::percentile({10, 20}, 90) == doctest::Approx(19.0));
+}
+
+TEST_CASE("percentile gives the same value as a full sort") {
+    std::mt19937 rng(7);
+    for (int i = 0; i < 2000; i++) {
+        std::vector<double> v(1 + rng() % (i % 10 ? 12 : 3600));
+        for (double &x : v)
+            x = i % 3 ? double(rng() % 5) : double(rng()) * 1e-9;   // Many equal values, and different ones.
+        const double pct = i % 2 ? 50.0 : double(rng() % 1001) / 10.0;
+        std::vector<double> s = v;
+        std::sort(s.begin(), s.end());
+        const double pos = double(s.size() - 1) * pct / 100.0;
+        const size_t lo = size_t(std::floor(pos)), hi = std::min(lo + 1, s.size() - 1);
+        CHECK(eye::percentile(v, pct) == s[lo] + (s[hi] - s[lo]) * (pos - double(lo)));
+    }
 }
 
 TEST_CASE("rate scaling is the identity at the reference rate") {

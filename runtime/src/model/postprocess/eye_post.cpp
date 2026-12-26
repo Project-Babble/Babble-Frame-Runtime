@@ -8,13 +8,15 @@ namespace babble::eye {
 double percentile(std::vector<double> v, double pct) {
     if (v.empty())
         return 0.0;
-    std::sort(v.begin(), v.end());
     // Interpolate between neighbours at position (n - 1) * pct / 100, as numpy "linear" does.
     double pos = double(v.size() - 1) * pct / 100.0;
     size_t lo = size_t(std::floor(pos));
     size_t hi = std::min(lo + 1, v.size() - 1);
     double frac = pos - double(lo);
-    return v[lo] + (v[hi] - v[lo]) * frac;
+    // Only these two values must be at their sorted places.
+    std::nth_element(v.begin(), v.begin() + ptrdiff_t(lo), v.end());
+    const double low = v[lo], high = hi == lo ? low : *std::min_element(v.begin() + ptrdiff_t(hi), v.end());
+    return low + (high - low) * frac;
 }
 
 double median(std::vector<double> v) { return percentile(std::move(v), 50.0); }
