@@ -100,12 +100,14 @@ std::optional<Probe> decode_probe(const uint8_t *data, size_t size);
 // Limits the sizes that the camera reports to what a frame of this size can need.
 void limit_probe(Probe &p, const FrameSize &frame);
 
-// Builds frames from payload transfers and drops a frame with an error bit or more than max_bytes.
+// Builds frames from payload transfers and drops a frame with an error bit, a lost payload or more than max_bytes.
 class FrameAssembler {
 public:
     explicit FrameAssembler(size_t max_bytes = 512 * 1024) : max_bytes_(max_bytes) {}
     // Adds one payload and returns true when a frame is complete in frame().
     bool push(const uint8_t *payload, size_t size);
+    // Marks the current frame as bad after a lost payload.
+    void lost() { bad_ = true; }
     std::vector<uint8_t> &frame() { return done_; }
     uint64_t dropped() const { return dropped_; }
     void reset();

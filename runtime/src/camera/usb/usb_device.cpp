@@ -251,7 +251,9 @@ bool BulkReader::wait(int timeout_ms, const std::function<void(const uint8_t *, 
                 *error = "device disconnected";
             return false;
         }
-        if (urb->status == 0 && urb->actual_length > 0)
+        if (urb->status != 0)
+            on_data(nullptr, 0);
+        else if (urb->actual_length > 0)
             on_data(static_cast<const uint8_t *>(urb->buffer), size_t(urb->actual_length));
         // Clear a stalled endpoint and continue to read.
         if (urb->status == -EPIPE)
@@ -362,11 +364,13 @@ bool IsoReader::wait(int timeout_ms, const std::function<void(const uint8_t *, s
             return false;
         }
         // The data of packet k starts at k times the packet size, whatever the length of the packets before it.
-        // Empty packets are normal, and a packet with an error is skipped.
+        // Empty packets are normal.
         const auto *base = static_cast<const uint8_t *>(urb->buffer);
         for (int k = 0; k < urb->number_of_packets; k++) {
             const auto &d = urb->iso_frame_desc[k];
-            if (d.status == 0 && d.actual_length > 0)
+            if (d.status != 0)
+                on_data(nullptr, 0);
+            else if (d.actual_length > 0)
                 on_data(base + size_t(k) * packet_bytes_, d.actual_length);
         }
         if (!submit(urb)) {

@@ -183,6 +183,7 @@ if(BABBLE_TESTS)
         tests/test_plugin_sink.cpp
         tests/test_link_sink.cpp
         tests/test_babble_tracker.cpp
+        tests/test_usb_camera.cpp
         tests/test_pipeline_base.cpp
         tests/test_log.cpp
         tests/test_vrc_native.cpp

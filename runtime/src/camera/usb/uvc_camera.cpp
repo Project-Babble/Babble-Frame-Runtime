@@ -172,6 +172,10 @@ bool Camera::read(int timeout_ms, const std::function<void(const uint8_t *, size
     return reader_->wait(
         timeout_ms,
         [&](const uint8_t *data, size_t size) {
+            if (!data) {
+                assembler_.lost();
+                return;
+            }
             if (iso_alt_) {   // Each isochronous packet is one payload.
                 if (assembler_.push(data, size)) {
                     auto &frame = assembler_.frame();
