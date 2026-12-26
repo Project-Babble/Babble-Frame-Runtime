@@ -1,8 +1,9 @@
-// These tests run the USB camera code against a simulated usbfs device.
+// These tests run the camera code against simulated USB and V4L2 devices.
 #include <doctest/doctest.h>
 
 #include "camera/usb/babble_usb_source.h"
 #include "camera/usb/uvc_camera.h"
+#include "camera/v4l2/v4l2_capture.h"
 
 #include <atomic>
 #include <cerrno>
@@ -10,12 +11,14 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <vector>
 
 #include <linux/usb/ch9.h>
 #include <linux/usbdevice_fs.h>
+#include <linux/videodev2.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -84,6 +87,26 @@ struct FakeCamera {
     std::deque<usbdevfs_urb *> queue;
 };
 
+// Answers the V4L2 requests of a camera that returns each buffer with the error flag.
+struct BrokenV4l2 {
+    BrokenV4l2() { active = this; }
+    ~BrokenV4l2() { active = nullptr; }
+    int request(unsigned long req, void *arg) {
+        if (req == VIDIOC_QUERYCAP) {
+            static_cast<v4l2_capability *>(arg)->capabilities = V4L2_CAP_VIDEO_CAPTURE_MPLANE | V4L2_CAP_STREAMING;
+        } else if (req == VIDIOC_S_FMT) {
+            static_cast<v4l2_format *>(arg)->fmt.pix_mp.plane_fmt[0].sizeimage = 4096;
+        } else if (req == VIDIOC_QUERYBUF) {
+            static_cast<v4l2_buffer *>(arg)->m.planes[0].length = 4096;
+        } else if (req == VIDIOC_DQBUF) {
+            usleep(5000);
+            static_cast<v4l2_buffer *>(arg)->flags = V4L2_BUF_FLAG_ERROR;
+        }
+        return 0;
+    }
+    static inline BrokenV4l2 *active = nullptr;
+};
+
 // Writes one UVC payload into packet k of an isochronous transfer.
 void put_packet(usbdevfs_urb &urb, int k, int fid, bool eof, uint8_t value, int status = 0) {
     uint8_t *p = static_cast<uint8_t *>(urb.buffer);
@@ -98,7 +121,7 @@ void put_packet(usbdevfs_urb &urb, int k, int fid, bool eof, uint8_t value, int 
 
 }
 
-// Replaces the C library function for the test program, and only a simulated camera gets the usbfs requests.
+// Replaces the C library function for the test program, and only a simulated camera gets its requests.
 extern "C" int ioctl(int fd, unsigned long req, ...) noexcept {
     va_list args;
     va_start(args, req);
@@ -106,6 +129,8 @@ extern "C" int ioctl(int fd, unsigned long req, ...) noexcept {
     va_end(args);
     if (FakeCamera::active && _IOC_TYPE(req) == 'U')
         return FakeCamera::active->request(req, arg);
+    if (BrokenV4l2::active && _IOC_TYPE(req) == 'V')
+        return BrokenV4l2::active->request(req, arg);
     return int(syscall(SYS_ioctl, fd, req, arg));
 }
 
@@ -225,3 +250,25 @@ TEST_CASE("a frame with a failed bulk transfer is dropped") {
     CHECK(frames == std::vector<std::vector<uint8_t>>{{3}});
     CHECK(cam.dropped() == 1);
 }
+
+#if BABBLE_FRUNK_MOUTH
+TEST_CASE("a V4L2 camera that returns only damaged frames is lost") {
+    BrokenV4l2 fake;
+    const auto node = std::filesystem::temp_directory_path() / ("babble_v4l2_" + std::to_string(getpid()));
+    std::ofstream(node) << std::string(4096, '\0');
+    {
+        V4l2Capture::Params p;
+        p.node = node.string();
+        p.width = p.height = 64;
+        p.silence_timeout_ns = 50'000'000;
+        V4l2Capture cam(p);
+        REQUIRE(cam.open());
+        REQUIRE(cam.start({}));
+        for (int i = 0; i < 200 && cam.state() == SourceState::Streaming; i++)
+            usleep(5000);
+        CHECK(cam.state() == SourceState::Lost);
+        CHECK(cam.error_buffers.get() > 2);
+    }
+    std::filesystem::remove(node);
+}
+#endif

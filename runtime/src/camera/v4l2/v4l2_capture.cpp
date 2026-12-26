@@ -266,6 +266,10 @@ void V4l2Capture::run() {
         if (buf.flags & V4L2_BUF_FLAG_ERROR) {
             error_buffers.add();
             queue(buf.index);
+            if (now - last_frame > params_.silence_timeout_ns) {
+                lost("only damaged frames");
+                return;
+            }
             continue;
         }
         const uint64_t raw_now = mono_raw_ns();
