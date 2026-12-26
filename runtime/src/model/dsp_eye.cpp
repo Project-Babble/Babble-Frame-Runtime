@@ -130,8 +130,10 @@ uint32_t DspEye::submit(const std::array<img::View, 2> &views, uint64_t now_ns) 
         slot++;
     uint8_t *dst = ring_ + 0x1000 + slot * kSlotBytes;
     for (int v = 0; v < 2; v++) {
-        for (uint32_t y = 0; y < 400; y++)
-            std::memcpy(dst + v * 160000 + y * 400, views[v].data + size_t(y) * views[v].stride, 400);
+        // The views normally have no gaps, and then one copy is enough.
+        const uint32_t rows = views[v].stride == 400 ? 400 : 1;
+        for (uint32_t y = 0; y < 400; y += rows)
+            std::memcpy(dst + v * 160000 + y * 400, views[v].data + size_t(y) * views[v].stride, size_t(rows) * 400);
         img::resize_area_linear(views[v], {dst + kSmallOffset + v * 96 * 96, 96, 96, 96}, mid_);
     }
     barrier();

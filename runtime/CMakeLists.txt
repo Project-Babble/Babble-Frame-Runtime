@@ -153,6 +153,10 @@ add_executable(model_bench tools/model_bench.cpp)
 target_link_libraries(model_bench PRIVATE babble_core)
 set_target_properties(model_bench PROPERTIES BUILD_RPATH "${THIRD_PARTY}/openvr/lib/linuxarm64")
 
+# This tool checks and measures the eye resize, for example on the headset.
+add_executable(resize_bench tools/resize_bench.cpp src/model/image_ops.cpp)
+target_include_directories(resize_bench PRIVATE src tests)
+
 # This tool packages a recorded dataset session by hand.
 add_executable(dataset_package tools/dataset_package.cpp)
 target_link_libraries(dataset_package PRIVATE babble_core)

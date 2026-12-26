@@ -5,6 +5,10 @@
 #include <cstring>
 #include <vector>
 
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
 namespace babble::img {
 
 namespace {
@@ -78,54 +82,151 @@ std::vector<AreaTab> area_tab(int ssize, int dsize, double scale) {
 
 }
 
-void resize_linear(View src, Mut dst) {
-    const LinearTab xt = linear_tab(src.width, dst.width);
-    const LinearTab yt = linear_tab(src.height, dst.height);
-    const int dw = int(dst.width);
+namespace {
 
-    // Resize each source row horizontally into int buffers, as the OpenCV HResizeLinear does.
-    auto hresize = [&](int sy, std::vector<int> &row) {
-        const uint8_t *S = src.data + size_t(sy) * src.stride;
-        int dx = 0;
-        for (; dx < xt.limit; dx++) {
-            int sx = xt.ofs[dx];
-            row[dx] = S[sx] * xt.alpha[dx * 2] + S[sx + 1] * xt.alpha[dx * 2 + 1];
+// The tables and row buffers of one resize_linear size.
+struct LinearPlan {
+    uint32_t sw = 0, sh = 0, dw = 0, dh = 0;
+    LinearTab x, y;
+    std::vector<int16_t> r0, r1;
+    // For each 8 output pixels: the first source pixel, and the place of each source pair after it.
+    std::vector<uint32_t> base;
+    std::vector<uint8_t> pick;
+
+    LinearPlan() = default;
+    LinearPlan(uint32_t w, uint32_t h, uint32_t dw_, uint32_t dh_)
+        : sw(w), sh(h), dw(dw_), dh(dh_), x(linear_tab(w, dw_)), y(linear_tab(h, dh_)), r0(dw_), r1(dw_) {
+        for (uint32_t d = 0; w >= 16 && d + 8 <= dw; d += 8) {
+            const uint32_t b = std::min(uint32_t(x.ofs[d]), w - 16);
+            if (std::min(uint32_t(x.ofs[d + 7]) + 1, w - 1) - b > 15)   // A strong downscale does not fit in one read.
+                break;
+            base.push_back(b);
+            for (uint32_t i = d; i < d + 8; i++) {
+                pick.push_back(uint8_t(uint32_t(x.ofs[i]) - b));
+                pick.push_back(uint8_t(std::min(uint32_t(x.ofs[i]) + 1, w - 1) - b));
+            }
         }
-        for (; dx < dw; dx++)
-            row[dx] = S[xt.ofs[dx]] * kCoefScale;
-    };
+    }
+};
 
-    std::vector<int> r0(dw), r1(dw);
+// Each thread uses few sizes, so it keeps the last ones.
+LinearPlan &linear_plan(uint32_t sw, uint32_t sh, uint32_t dw, uint32_t dh) {
+    thread_local LinearPlan plans[4];
+    thread_local uint32_t next = 0;
+    for (LinearPlan &p : plans)
+        if (p.sw == sw && p.sh == sh && p.dw == dw && p.dh == dh)
+            return p;
+    LinearPlan &p = plans[next++ % 4];
+    p = LinearPlan(sw, sh, dw, dh);
+    return p;
+}
+
+// Resizes one source row as the OpenCV HResizeLinear does, and drops the 4 bits that VResizeLinear does not use.
+void hresize(const LinearPlan &p, const uint8_t *S, int16_t *row) {
+    const LinearTab &t = p.x;
+    int dx = 0;
+#if defined(__ARM_NEON)
+    for (size_t k = 0; k < p.base.size(); k++, dx += 8) {
+        const uint8x16_t s = vqtbl1q_u8(vld1q_u8(S + p.base[k]), vld1q_u8(&p.pick[k * 16]));
+        const int16x8_t s0 = vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(s)));
+        const int16x8_t s1 = vreinterpretq_s16_u16(vmovl_high_u8(s));
+        const int16x8_t a0 = vld1q_s16(&t.alpha[size_t(dx) * 2]), a1 = vld1q_s16(&t.alpha[size_t(dx) * 2 + 8]);
+        const int32x4_t v0 = vpaddq_s32(vmull_s16(vget_low_s16(s0), vget_low_s16(a0)), vmull_high_s16(s0, a0));
+        const int32x4_t v1 = vpaddq_s32(vmull_s16(vget_low_s16(s1), vget_low_s16(a1)), vmull_high_s16(s1, a1));
+        vst1q_s16(row + dx, vshrn_high_n_s32(vshrn_n_s32(v0, 4), v1, 4));
+    }
+#endif
+    for (; dx < t.limit; dx++) {
+        const int sx = t.ofs[dx];
+        row[dx] = int16_t((S[sx] * t.alpha[dx * 2] + S[sx + 1] * t.alpha[dx * 2 + 1]) >> 4);
+    }
+    for (; dx < int(p.dw); dx++)
+        row[dx] = int16_t((S[t.ofs[dx]] * kCoefScale) >> 4);
+}
+
+// Mixes two resized rows with the exact rounding of the OpenCV VResizeLinear.
+void vresize(const int16_t *r0, const int16_t *r1, int16_t b0, int16_t b1, uint8_t *D, int dw) {
+    int x = 0;
+#if defined(__ARM_NEON)
+    auto high = [](int16x8_t r, int16_t b) {   // (r * b) >> 16
+        return vuzp2q_s16(vreinterpretq_s16_s32(vmull_n_s16(vget_low_s16(r), b)),
+                          vreinterpretq_s16_s32(vmull_high_n_s16(r, b)));
+    };
+    auto mix = [&](int at) {
+        return vreinterpretq_u16_s16(vaddq_s16(high(vld1q_s16(r0 + at), b0), high(vld1q_s16(r1 + at), b1)));
+    };
+    for (; x + 16 <= dw; x += 16)
+        vst1q_u8(D + x, vrshrn_high_n_u16(vrshrn_n_u16(mix(x), 2), mix(x + 8), 2));
+#endif
+    for (; x < dw; x++)
+        D[x] = uint8_t((((b0 * r0[x]) >> 16) + ((b1 * r1[x]) >> 16) + 2) >> 2);
+}
+
+}
+
+void resize_linear(View src, Mut dst) {
+    LinearPlan &p = linear_plan(src.width, src.height, dst.width, dst.height);
     int have0 = -1, have1 = -1;
     for (uint32_t dy = 0; dy < dst.height; dy++) {
-        int sy0 = yt.ofs[dy];
-        int sy1 = std::min(sy0 + 1, int(src.height) - 1);
+        const int sy0 = p.y.ofs[dy];
+        const int sy1 = std::min(sy0 + 1, int(src.height) - 1);
         // Use the resized rows again for the next destination rows.
         if (have0 != sy0) {
             if (have1 == sy0) {
-                std::swap(r0, r1);
+                std::swap(p.r0, p.r1);
                 std::swap(have0, have1);
             } else {
-                hresize(sy0, r0);
+                hresize(p, src.data + size_t(sy0) * src.stride, p.r0.data());
                 have0 = sy0;
             }
         }
         if (have1 != sy1) {
-            hresize(sy1, r1);
+            hresize(p, src.data + size_t(sy1) * src.stride, p.r1.data());
             have1 = sy1;
         }
-        const int b0 = yt.alpha[dy * 2], b1 = yt.alpha[dy * 2 + 1];
-        uint8_t *D = dst.data + size_t(dy) * dst.stride;
-        // Use the exact rounding of the OpenCV VResizeLinear.
-        for (int x = 0; x < dw; x++)
-            D[x] = uint8_t((((b0 * (r0[x] >> 4)) >> 16) + ((b1 * (r1[x] >> 4)) >> 16) + 2) >> 2);
+        vresize(p.r0.data(), p.r1.data(), p.y.alpha[dy * 2], p.y.alpha[dy * 2 + 1],
+                dst.data + size_t(dy) * dst.stride, int(dst.width));
     }
 }
 
 namespace {
 
+// The mean of each 4x4 block, rounded half to even: sum / 16 is exact, so integers are enough.
+void resize_area_4x4(View src, Mut dst) {
+    for (uint32_t dy = 0; dy < dst.height; dy++) {
+        const uint8_t *r[4];
+        for (uint32_t y = 0; y < 4; y++)
+            r[y] = src.data + size_t(dy * 4 + y) * src.stride;
+        uint8_t *D = dst.data + size_t(dy) * dst.stride;
+        uint32_t dx = 0;
+#if defined(__ARM_NEON)
+        auto pairs = [&](size_t at) {
+            uint16x8_t s = vpaddlq_u8(vld1q_u8(r[0] + at));
+            for (int y = 1; y < 4; y++)
+                s = vpadalq_u8(s, vld1q_u8(r[y] + at));
+            return s;
+        };
+        for (; dx + 8 <= dst.width; dx += 8) {
+            const uint16x8_t sum = vpaddq_u16(pairs(size_t(dx) * 4), pairs(size_t(dx) * 4 + 16));
+            const uint16x8_t odd = vandq_u16(vshrq_n_u16(sum, 4), vdupq_n_u16(1));
+            vst1_u8(D + dx, vshrn_n_u16(vaddq_u16(vaddq_u16(sum, vdupq_n_u16(7)), odd), 4));
+        }
+#endif
+        for (; dx < dst.width; dx++) {
+            uint32_t sum = 0;
+            for (size_t x = size_t(dx) * 4; x < size_t(dx) * 4 + 4; x++)
+                sum += uint32_t(r[0][x]) + r[1][x] + r[2][x] + r[3][x];
+            D[dx] = uint8_t((sum + 7 + (sum >> 4 & 1)) >> 4);
+        }
+    }
+}
+
 // This is the OpenCV resizeAreaFast for a downscale by integer factors kx and ky.
 void resize_area_int(View src, Mut dst, uint32_t kx, uint32_t ky) {
+    if (kx == 4 && ky == 4) {   // The 400 -> 100 eye resize.
+        resize_area_4x4(src, dst);
+        return;
+    }
     const float scale = 1.f / float(kx * ky);
     const bool half_up = kx == 2 && ky == 2;   // The OpenCV SIMD path for 2x2 rounds half up; saturate_cast rounds half to even.
     std::vector<int> col(size_t(dst.width) * kx);   // These are the column sums of the ky source rows of one output row.
@@ -138,14 +239,6 @@ void resize_area_int(View src, Mut dst, uint32_t kx, uint32_t ky) {
         }
         uint8_t *D = dst.data + size_t(dy) * dst.stride;
         const uint32_t area = kx * ky;
-        if (kx == 4 && ky == 4) {   // The 400 -> 100 eye resize. sum / 16 is exact, so round half to even in integers.
-            for (uint32_t dx = 0; dx < dst.width; dx++) {
-                const int *c = &col[size_t(dx) * 4];
-                const int sum = c[0] + c[1] + c[2] + c[3], q = sum >> 4, r = sum & 15;
-                D[dx] = uint8_t(q + (r > 8 || (r == 8 && (q & 1))));
-            }
-            continue;
-        }
         if (half_up) {   // The 128 -> 64 crop resize.
             for (uint32_t dx = 0; dx < dst.width; dx++)
                 D[dx] = uint8_t((col[size_t(dx) * 2] + col[size_t(dx) * 2 + 1] + 2) >> 2);

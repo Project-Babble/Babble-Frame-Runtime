@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "model/image_ops.h"
+#include "resize_reference.h"
 
 #include <nlohmann/json.hpp>
 
@@ -126,6 +127,10 @@ TEST_CASE("integer INTER_AREA and the area + linear resize match OpenCV 5.0.0 bi
         auto [n3, w3] = diff(a64, want64.px);
         CHECK_MESSAGE(n3 == 0, "INTER_AREA 2x: " << n3 << " px differ, max " << w3);
     }
+}
+
+TEST_CASE("the fast resize gives the same bytes as the plain code for many sizes and images") {
+    CHECK(img::reference::check_all(2000) == "");
 }
 
 TEST_CASE("get_rect_sub_pix matches the headset OpenCV 5.0.0 bit for bit") {
