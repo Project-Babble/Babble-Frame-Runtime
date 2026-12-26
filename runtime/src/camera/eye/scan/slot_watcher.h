@@ -210,6 +210,7 @@ public:
     }
 
     uint64_t stamp(int g) const { return t_[g]; }
+    bool have(int g) const { return have_[g]; }
     void reset() { have_[0] = have_[1] = false; }
 
 private:

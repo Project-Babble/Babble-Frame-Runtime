@@ -1,5 +1,6 @@
 #include "camera/eye/scan/scan_eye_source.h"
 
+#include "camera/eye/scan/wake_plan.h"
 #include "core/clock.h"
 #include "core/log.h"
 #include "platform/steamvr_client.h"
@@ -319,7 +320,7 @@ void ScanEyeSource::stream(const Ring &ring) {
             return;
         }
     }
-    const uint64_t poll_ns = uint64_t(cfg_.value("poll_interval_us", 2500)) * 1000ull;
+    const uint64_t poll_ns = uint64_t(cfg_.value("poll_interval_us", 400)) * 1000ull;
     const uint64_t no_pairs_ns = uint64_t(cfg_.value("no_frames_timeout_ms", 2000)) * 1000000ull;
 
     SlotWatcher watcher;
@@ -337,6 +338,7 @@ void ScanEyeSource::stream(const Ring &ring) {
     uint64_t last_stamp[2] = {0, 0};
     CamRate rate[2];
     StampPairer pairer;
+    WakePlan plan(poll_ns);
     uint64_t last_change = mono_ns(), last_pair = last_change, next_second = 0;
     uint32_t pair_count = 0, seq = 0;
 
@@ -387,8 +389,12 @@ void ScanEyeSource::stream(const Ring &ring) {
                 publish_rate(fps);
             next_second = now + 1000000000ull;
         }
-        if (watcher.look(arena_, now))
+        if (watcher.look(arena_, now)) {
             last_change = now;
+            for (size_t k : watcher.changed())
+                if (watcher.changed_ns(k) == now && good_stamp(watcher.stamp(k)))
+                    plan.seen(ring.group[k], to_mono(watcher.stamp(k)), now);
+        }
         bool wait[2] = {false, false};   // An older frame of this camera is not complete yet.
         for (size_t k : watcher.changed()) {
             const int g = ring.group[k];
@@ -502,7 +508,8 @@ void ScanEyeSource::stream(const Ring &ring) {
             failed_ = true;
             return;
         }
-        sleep_ns(poll_ns);
+        const bool have[2] = {pairer.have(0), pairer.have(1)};
+        sleep_ns(plan.sleep(mono_ns(), wait[0] || wait[1], have));
     }
 }
 

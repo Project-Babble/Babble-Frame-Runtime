@@ -4,6 +4,7 @@
 #include "camera/eye/scan/dma_arena.h"
 #include "camera/eye/scan/eye_ring.h"
 #include "camera/eye/scan/slot_watcher.h"
+#include "camera/eye/scan/wake_plan.h"
 
 #include <algorithm>
 #include <cmath>
@@ -516,4 +517,114 @@ TEST_CASE("eye scan: refine_start finds the first pixel behind a header") {
     const Refined r = refine_start(&mem[start], len, nullptr);
     CHECK(int64_t(guess) + r.shift == int64_t(frame));
     CHECK(r.pad_dirty < 0.001);
+}
+
+namespace {
+
+// Two cameras and a reader in simulated time.
+struct PlanSim {
+    static constexpr uint64_t kPoll = 400000, kDelay = 4000000;
+    WakePlan plan{kPoll};
+    double fps = 90;
+    uint64_t skew = 120000;          // The right camera writes this much later.
+    int skip_right = 0;              // The right camera does not send this many frames.
+    uint64_t now = 1000000000, next = 1000000000, longest = 0, worst_wait = 0;
+    uint64_t last[2] = {0, 0};
+    std::vector<uint64_t> frames[2];   // The timestamps of the frames that the reader did not see yet.
+    size_t looks = 0, seen[2] = {0, 0}, most_waiting = 0;
+
+    void run(double seconds) {
+        for (const uint64_t end = now + uint64_t(seconds * 1e9); now < end;) {
+            for (; next < now + 100000000; next += uint64_t(1e9 / fps)) {
+                frames[0].push_back(next);
+                if (skip_right > 0)
+                    skip_right--;
+                else
+                    frames[1].push_back(next);
+            }
+            looks++;
+            for (int g = 0; g < 2; g++) {
+                size_t n = 0;
+                while (!frames[g].empty() && frames[g][0] + kDelay + (g ? skew : 0) <= now) {
+                    worst_wait = std::max(worst_wait, now - frames[g][0] - kDelay - (g ? skew : 0));
+                    plan.seen(g, frames[g][0], now);
+                    last[g] = frames[g][0];
+                    frames[g].erase(frames[g].begin());
+                    seen[g]++;
+                    n++;
+                }
+                most_waiting = std::max(most_waiting, n);
+            }
+            const bool have[2] = {last[0] > last[1], last[1] > last[0]};
+            const uint64_t d = plan.sleep(now, false, have);
+            longest = std::max(longest, d);
+            now += d + 60000;   // The timer is a little late.
+        }
+    }
+    void reset() { looks = longest = worst_wait = most_waiting = seen[0] = seen[1] = 0; }
+};
+
+}
+
+TEST_CASE("eye scan: the wake plan sleeps until just before each frame") {
+    for (const double fps : {15.0, 30.0, 60.0, 72.0, 80.0, 90.0, 96.0}) {
+        PlanSim s;
+        s.fps = fps;
+        s.run(1);
+        s.reset();
+        s.run(10);
+        CAPTURE(fps);
+        CHECK(s.seen[1] >= size_t(fps * 10) - 1);
+        CHECK(double(s.looks) < fps * 10 * 7);
+        CHECK(s.longest < uint64_t(1e9 / fps));
+        CHECK(s.worst_wait < 600000);
+    }
+}
+
+TEST_CASE("eye scan: the wake plan follows a new camera rate without lost frames") {
+    const double rates[] = {15, 30, 60, 72, 80, 90, 96};
+    for (const double from : rates) {
+        for (const double to : rates) {
+            PlanSim s;
+            s.fps = from;
+            s.run(2);
+            s.fps = to;
+            s.reset();
+            s.run(1);
+            CAPTURE(from);
+            CAPTURE(to);
+            CHECK(s.longest <= WakePlan::kMaxSleepNs);
+            CHECK(s.most_waiting <= 3);   // The ring has four slots.
+            s.reset();
+            s.run(2);
+            CHECK(s.worst_wait < 600000);
+            CHECK(double(s.looks) < to * 2 * 7);
+        }
+    }
+}
+
+TEST_CASE("eye scan: the wake plan stays exact with a late, slow or stopped camera") {
+    PlanSim s;
+    s.skew = 3000000;
+    s.run(2);
+    s.reset();
+    s.run(5);
+    CHECK(s.worst_wait < 600000);
+    CHECK(double(s.looks) < 90 * 5 * 11);
+    // The right camera misses frames, and comes back.
+    s.skip_right = 5;
+    s.run(0.2);
+    s.reset();
+    s.run(2);
+    CHECK(s.worst_wait < 600000);
+    // Without frames the reader looks 200 times in a second.
+    PlanSim t;
+    t.run(1);
+    t.next = t.now + 5000000000;
+    t.frames[0].clear();
+    t.frames[1].clear();
+    t.run(0.5);
+    t.reset();
+    t.run(1);
+    CHECK(t.looks <= 201);
 }
