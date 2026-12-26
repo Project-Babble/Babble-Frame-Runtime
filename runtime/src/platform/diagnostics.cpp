@@ -55,6 +55,38 @@ std::string short_value(const nlohmann::json &v) {
     return s.size() > 120 ? s.substr(0, 117) + "..." : s;
 }
 
+void hide_secrets(nlohmann::json &j, const std::string &path) {
+    for (auto it = j.begin(); it != j.end(); ++it) {
+        const std::string p = path + "/" + it.key();
+        if (it.value().is_object())
+            hide_secrets(it.value(), p);
+        else if (secret_path(p))
+            it.value() = "(hidden)";
+    }
+}
+
+void replace_all(std::string &text, const std::string &what, const std::string &with) {
+    for (size_t at = 0; (at = text.find(what, at)) != std::string::npos; at += with.size())
+        text.replace(at, what.size(), with);
+}
+
+}
+
+nlohmann::json without_secrets(nlohmann::json cfg) {
+    if (cfg.is_object())
+        hide_secrets(cfg, "");
+    return cfg;
+}
+
+std::string hide_private(std::string text, const std::vector<std::string> &addresses,
+                         const std::vector<std::string> &camera_ids) {
+    for (const auto &a : addresses)
+        if (!a.empty() && a.rfind("127.", 0) != 0)
+            replace_all(text, a, "(hidden address)");
+    for (const auto &id : camera_ids)
+        if (id.size() > 10 && id[4] == ':' && id[9] == ':')   // An id without a serial has "@" and the USB port here.
+            replace_all(text, id, id.substr(0, 10) + "(hidden serial)");
+    return text;
 }
 
 std::vector<std::string> session_info(const nlohmann::json &cfg, const fs::path &models_dir) {

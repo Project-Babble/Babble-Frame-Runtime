@@ -361,3 +361,20 @@ TEST_CASE("the session log shows config changes but never upload credentials") {
     CHECK(all.find("config: /capture/upload/secret_key set (not logged)") != std::string::npos);
     CHECK(all.find("http://example/releases.json") != std::string::npos);
 }
+
+TEST_CASE("the shared diagnostics report has no credentials, PC address or camera serial") {
+    json cfg = {{"pc_address", "192.168.1.20"},
+                {"capture", {{"upload", {{"secret_key", "secret-value"}, {"bucket", "mine"}}}}},
+                {"sources", {{"face", {{"camera", "303a:8000:ABC123"}}}}}};
+    const json shown = diag::without_secrets(cfg);
+    CHECK(shown["capture"]["upload"]["secret_key"] == "(hidden)");
+    CHECK(shown["capture"]["upload"]["bucket"] == "mine");
+    const std::string text = "log: linked to 192.168.1.20, 127.0.0.1, camera 1e45:0209@1-1\n" + shown.dump(2);
+    const std::string out = diag::hide_private(text, {"", "192.168.1.20", "127.0.0.1"},
+                                               {"", "303a:8000:ABC123", "1e45:0209@1-1"});
+    CHECK(out.find("secret-value") == std::string::npos);
+    CHECK(out.find("192.168.1.20") == std::string::npos);
+    CHECK(out.find("ABC123") == std::string::npos);
+    CHECK(out.find("303a:8000:(hidden serial)") != std::string::npos);
+    CHECK(out.find("127.0.0.1, camera 1e45:0209@1-1") != std::string::npos);
+}

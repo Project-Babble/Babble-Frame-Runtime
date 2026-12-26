@@ -13,6 +13,13 @@ namespace babble::diag {
 // Returns the session header with the version, the system, the config changes, the model files and the USB devices.
 std::vector<std::string> session_info(const nlohmann::json &cfg, const std::filesystem::path &models_dir);
 
+// Returns the config with the values of the upload credentials hidden.
+nlohmann::json without_secrets(nlohmann::json cfg);
+
+// Hides the PC addresses and the serial numbers in USB camera ids in a report that the user can share.
+std::string hide_private(std::string text, const std::vector<std::string> &addresses,
+                         const std::vector<std::string> &camera_ids);
+
 // Returns the name, state, wait channel and CPUs of each thread of this process.
 std::vector<std::string> thread_report();
 

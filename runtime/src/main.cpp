@@ -956,11 +956,26 @@ int main(int argc, char **argv) {
         o << "\n== threads\n";
         for (const auto &line : diag::thread_report())
             o << line << "\n";
-        o << "\n== stats (last interval)\n" << last_stats << "\n\n== effective config\n" << cfg.dump(2)
+        o << "\n== stats (last interval)\n" << last_stats << "\n\n== effective config\n" << diag::without_secrets(cfg).dump(2)
           << "\n\n== recent log\n";
         for (const auto &line : log::recent(300))
             o << line;
-        return o.str();
+        std::vector<std::string> addresses{cfg.value("pc_address", "")}, camera_ids;
+        for (const auto &k : sinks) {
+            if (auto *l = dynamic_cast<LinkSink *>(k.sink.get()))
+                addresses.push_back(l->status().address);
+            else if (auto *n = dynamic_cast<VrcNativeSink *>(k.sink.get()))
+                addresses.push_back(n->status().address);
+            else if (auto *b = dynamic_cast<BabbleOscSink *>(k.sink.get()))
+                addresses.push_back(b->status().address);
+        }
+        const json &face = section(section(cfg, "sources"), "face");
+        camera_ids.push_back(face.value("camera", ""));
+        for (const auto &[id, settings] : section(face, "cameras").items())
+            camera_ids.push_back(id);
+        for (const auto &c : usb_cameras)
+            camera_ids.push_back(c.id);
+        return diag::hide_private(o.str(), addresses, camera_ids);
     };
     auto write_diagnostics = [&](const char *why) {
         const auto path = diag::write_file(paths::state_dir(), diagnostics_text());
