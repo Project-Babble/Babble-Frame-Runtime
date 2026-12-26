@@ -752,7 +752,8 @@ int main(int argc, char **argv) {
 
     // This client handles the "Expression Tracking" section of the driver in SteamVR Settings.
     SteamVrSettingsBridge steamvr_settings(steamvr, section(cfg, "steamvr_settings").value("section", "driver_babble"),
-                                           SteamVrSettingsBridge::entries_from_config(cfg));
+                                           SteamVrSettingsBridge::entries_from_config(cfg),
+                                           paths::state_dir() / "steamvr_settings.json");
 
     // Applies a live setting change from any origin, saves it if necessary, and shows the new value elsewhere.
     enum class Origin { Dashboard, SteamVr, Reload };

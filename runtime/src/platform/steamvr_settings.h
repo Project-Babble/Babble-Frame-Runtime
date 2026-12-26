@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
@@ -25,7 +26,13 @@ public:
     // Returns the entries whose id exists in cfg with a usable type, and logs and skips the others.
     static std::vector<Entry> entries_from_config(const nlohmann::json &cfg);
 
-    SteamVrSettingsBridge(SteamVrClient &vr, std::string section, std::vector<Entry> entries);
+    // The state file keeps the last values in SteamVR, so that a change without a running runtime is not lost.
+    SteamVrSettingsBridge(SteamVrClient &vr, std::string section, std::vector<Entry> entries,
+                          std::filesystem::path state_file);
+
+    // Returns true if SteamVR has a value that is different from the last one that the runtime saw there.
+    static bool changed_in_steamvr(const Entry &e, const std::map<std::string, nlohmann::json> &known,
+                                   const std::optional<nlohmann::json> &now);
 
     // Returns the settings that changed in SteamVR since the last call, and only the main thread can call it.
     std::vector<std::pair<std::string, nlohmann::json>> poll(const nlohmann::json &cfg, uint64_t now_ns);
@@ -44,6 +51,8 @@ private:
     uint64_t connection_ = 0;
     uint64_t next_poll_ns_ = 0;
     std::map<std::string, nlohmann::json> known_;   // The last value for each id in SteamVR.
+    std::filesystem::path state_file_;
+    void save_known();
 };
 
 }

@@ -215,6 +215,17 @@ TEST_CASE("the SteamVR Settings section maps to live runtime settings") {
     CHECK(SteamVrSettingsBridge::entries_from_config(cfg).size() == want.size());
 }
 
+TEST_CASE("a value that changed in SteamVR while the runtime was off is found") {
+    using Bridge = SteamVrSettingsBridge;
+    const Bridge::Entry e{"eyeTracking", "/sources/eye/tracking", Bridge::Entry::Type::Bool};
+    const std::map<std::string, json> known = {{e.id, true}};
+    CHECK(Bridge::changed_in_steamvr(e, known, json(false)));
+    CHECK_FALSE(Bridge::changed_in_steamvr(e, known, json(true)));
+    CHECK_FALSE(Bridge::changed_in_steamvr(e, {}, json(false)));          // The first run has no last value.
+    CHECK_FALSE(Bridge::changed_in_steamvr(e, known, std::nullopt));      // SteamVR has no value.
+    CHECK_FALSE(Bridge::changed_in_steamvr(e, {{e.id, 1}}, json(false)));   // The setting had another type before.
+}
+
 TEST_CASE("the old Mirror Image switch becomes the default flip of the Babble tracker") {
     const json old_settings = {{"pipelines", {{"face", {{"mirror", false}}}}}};
     json cfg = {{"pipelines", {{"face", {{"mirror", false}, {"rotate", 0}}}}}, {"sources", {{"face", {{"tracker_flip_h", true}}}}}};
