@@ -23,9 +23,10 @@ public:
     bool init() override;
     void set_tracking(bool on) override;
     bool set_option(const std::string &key, const nlohmann::json &value) override;
-    std::string option_state(const std::string &key) const override;
     // Returns the state for the DSP page, or nullopt while the eye tracking is off.
     std::optional<DspRunner::Info> dsp_info() const;
+    // Returns the live line below the switch of the DSP, or an empty string if the DSP or the eye tracking is off.
+    std::string dsp_line(const std::string &h2_state) const;
 
 private:
     void process(const StereoFrame &frames) override;

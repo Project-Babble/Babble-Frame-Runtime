@@ -17,7 +17,7 @@ struct H2Status {
     bool installed = false;
     State state = State::Off;
     std::string line;   // The reason from the H2 service, or empty if H2 runs or gives no reason.
-    // The sensors of the whole DSP, which are read only while the DSP page shows.
+    // The values below are read only for the DSP page, and these are the sensors of the whole DSP.
     std::optional<double> power_w, temperature_c;
     // The values that only root can read, so they are empty until the H2 service writes them to status.json.
     std::optional<int> hmx_mhz, memory_mhz, errors;
@@ -25,17 +25,18 @@ struct H2Status {
     bool operator==(const H2Status &) const = default;
 };
 
-// Reads the files below root, which is "/" except in tests, and changes nothing.
-H2Status read_h2_status(const std::filesystem::path &root, bool sensors);
+// Reads the files below root, which is "/" except in tests, and reads the sensors and status.json only for the page.
+H2Status read_h2_status(const std::filesystem::path &root, bool page);
 
 // Reads the H2 status on its own thread, because a sensor can take some milliseconds.
 class H2Monitor {
 public:
+    enum class Need { None, Row, Page };   // The Settings row needs the state, and the DSP page needs all values.
     ~H2Monitor() { stop(); }
     void start(ThreadSpec thread, std::filesystem::path root = "/");
     void stop();
-    // Tells the reader if the DSP page shows, which needs the sensors and a new value each second.
-    void show(bool on);
+    // Reads each 5 s for the row and each second for the page, and keeps the last values if nothing shows them.
+    void need(Need n);
     H2Status status() const;
 
 private:
@@ -46,7 +47,8 @@ private:
     mutable std::mutex mutex_;   // This mutex guards the members below.
     std::condition_variable cv_;
     H2Status status_;
-    bool stop_ = false, shown_ = false;
+    bool stop_ = false;
+    Need need_ = Need::None;
 };
 
 }

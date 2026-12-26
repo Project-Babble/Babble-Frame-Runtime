@@ -944,6 +944,38 @@ int main(int argc, char **argv) {
     uint64_t rates_at = mono_ns();
     ui::DspStatus dsp;        // The values of the DSP page without the H2 status.
     uint64_t gaze_last = 0;   // The number of SteamVR gaze samples at rates_at.
+    double gaze_hz = 0;
+    bool dsp_due = true;
+    auto dsp_need = H2Monitor::Need::None;
+    std::map<std::string, std::string> dsp_line;   // The live line of the DSP switch by its setting id.
+    auto read_dsp = [&](bool page) {
+        dsp = {};
+        dsp_line.clear();
+        if (page && eye_server.wanted())
+            dsp.gaze_hz = int(std::lround(gaze_hz));
+        for (auto &p : pipelines) {
+            const auto *eye = dynamic_cast<const BabbleEye *>(p.get());
+            if (!eye)
+                continue;
+            if (std::string line = eye->dsp_line(h2.status().line); !line.empty())
+                dsp_line["/pipelines/" + eye->name() + "/dsp/enabled"] = std::move(line);
+            const auto info = eye->dsp_info();
+            if (!page || !info)
+                continue;
+            dsp.no_pairs = !info->pairs;
+            if (info->pairs)
+                dsp.on_dsp = info->on_dsp;
+            if (info->pair_ns)
+                dsp.pair_ms = std::round(double(*info->pair_ns) / 1e5) / 10;
+            if (info->missed)
+                dsp.missed = int(*info->missed);
+            dsp.same_model = info->same_model;
+            char id[17];
+            snprintf(id, sizeof(id), "%016llx", (unsigned long long)info->model_id);
+            if (info->model_id)
+                dsp.model = std::string(id, 8);
+        }
+    };
     auto feed_status = [&](const std::string &name) {
         ui::FeedStatus f;
         auto it = std::find_if(sources.begin(), sources.end(), [&](const SourceEntry &e) { return e.name == name; });
@@ -1372,29 +1404,9 @@ int main(int argc, char **argv) {
             }
             source_hz = std::move(hz);
             const uint64_t gaze = eye_server.samples();
-            // Fill the values of the DSP page only while it shows, so that no other page is drawn again for them.
-            dsp = {};
-            if (dashboard->dsp_page_shown()) {
-                if (eye_server.wanted())
-                    dsp.gaze_hz = int(std::lround(double(gaze - gaze_last) * 1e9 / double(now - rates_at)));
-                for (auto &p : pipelines)
-                    if (const auto *eye = dynamic_cast<const BabbleEye *>(p.get()))
-                        if (const auto info = eye->dsp_info()) {
-                            dsp.no_pairs = !info->pairs;
-                            if (info->pairs)
-                                dsp.on_dsp = info->on_dsp;
-                            if (info->pair_ns)
-                                dsp.pair_ms = std::round(double(*info->pair_ns) / 1e5) / 10;
-                            if (info->missed)
-                                dsp.missed = int(*info->missed);
-                            dsp.same_model = info->same_model;
-                            char id[17];
-                            snprintf(id, sizeof(id), "%016llx", (unsigned long long)info->model_id);
-                            if (info->model_id)
-                                dsp.model = std::string(id, 8);
-                        }
-            }
+            gaze_hz = double(gaze - gaze_last) * 1e9 / double(now - rates_at);
             gaze_last = gaze;
+            dsp_due = true;
             rates_at = now;
         }
         for (auto &[id, value] : steamvr_settings.poll(cfg, now))
@@ -1496,16 +1508,20 @@ int main(int argc, char **argv) {
                     st.choice_hints[ptr.to_string()] = buf;
                 }
             }
-            for (auto &p : pipelines) {
-                const std::string prefix = "/pipelines/" + p->name() + "/";
-                for (const json &row : section(cfg, "dashboard").value("settings", json::array()))
-                    if (const std::string id = row.value("id", ""); id.starts_with(prefix))
-                        if (std::string line = p->option_state(id.substr(prefix.size())); !line.empty())
-                            st.choice_hints[id] = std::move(line);
+            // Read the DSP values only while a page shows them, one time each second and when the page changes.
+            using Need = H2Monitor::Need;
+            const Need need = dashboard->shows(ui::DashboardView::Page::Dsp)        ? Need::Page
+                              : dashboard->shows(ui::DashboardView::Page::Settings) ? Need::Row
+                                                                                    : Need::None;
+            h2.need(need);
+            if (need != Need::None && (dsp_due || need != dsp_need)) {
+                read_dsp(need == Need::Page);
+                dsp_due = false;
             }
-            h2.show(dashboard->dsp_page_shown());
+            dsp_need = need;
             st.dsp = dsp;
             st.dsp.h2 = h2.status();
+            st.choice_hints.insert(dsp_line.begin(), dsp_line.end());
             // The Outputs page has a row for each output module, and the front page shows the first one that is on.
             st.pc_address = cfg.value("pc_address", "");
             st.output_error = output_error;

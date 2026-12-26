@@ -122,24 +122,25 @@ TEST_CASE("h2 status: status.json is optional, and an old or damaged one is igno
     FakeRoot r;
     r.install();
     r.run_h2();
-    CHECK_FALSE(read_h2_status(r.dir, false).hmx_mhz);
+    CHECK_FALSE(read_h2_status(r.dir, true).hmx_mhz);
     r.write("run/babble-h2/status.json", details(5));
-    H2Status s = read_h2_status(r.dir, false);
+    H2Status s = read_h2_status(r.dir, true);
     CHECK(s.hmx_mhz == 192);
     CHECK(s.memory_mhz == 367);
     CHECK(s.errors == 2);
     CHECK(s.image == "d97f993d");
     CHECK(s.guest == "367d8149");
+    CHECK_FALSE(read_h2_status(r.dir, false).hmx_mhz);   // The Settings row does not need these values.
     r.write("run/babble-h2/status.json", details(60));
-    CHECK_FALSE(read_h2_status(r.dir, false).hmx_mhz);
+    CHECK_FALSE(read_h2_status(r.dir, true).hmx_mhz);
     for (const char *bad : {"", "{", "[1]", "{\"boottime_s\": \"now\"}", "{\"hmx_khz\": 192000}"}) {
         r.write("run/babble-h2/status.json", bad);
-        CHECK_FALSE(read_h2_status(r.dir, false).hmx_mhz);
-        CHECK(read_h2_status(r.dir, false).state == State::Running);
+        CHECK_FALSE(read_h2_status(r.dir, true).hmx_mhz);
+        CHECK(read_h2_status(r.dir, true).state == State::Running);
     }
 }
 
-TEST_CASE("h2 monitor: reads the sensors soon after the page opens and stops without a delay") {
+TEST_CASE("h2 monitor: reads soon after a page opens, only while it shows, and stops without a delay") {
     FakeRoot r;
     r.install();
     r.write("sys/class/thermal/thermal_zone0/type", "nsphvx0-thermal\n");
@@ -153,11 +154,34 @@ TEST_CASE("h2 monitor: reads the sensors soon after the page opens and stops wit
     };
     CHECK(wait([](const H2Status &s) { return s.installed; }));
     CHECK_FALSE(m.status().temperature_c);
-    m.show(true);
+    m.need(H2Monitor::Need::Page);
     CHECK(wait([](const H2Status &s) { return s.temperature_c == 57; }));
-    m.show(false);
+    m.need(H2Monitor::Need::Row);
     CHECK(wait([](const H2Status &s) { return !s.temperature_c; }));
+    m.need(H2Monitor::Need::None);
     const uint64_t t0 = mono_ns();
     m.stop();
     CHECK(mono_ns() - t0 < 1000000000ull);
+}
+
+TEST_CASE("h2 monitor: reads nothing while no page shows the values") {
+    FakeRoot r;
+    r.install();
+    r.write("run/babble-h2/state", "H2 is starting.");
+    H2Monitor m;
+    m.start({"bbl-h2", {}, 0}, r.dir);
+    auto line_is = [&](const char *line) {
+        for (int i = 0; i < 100 && m.status().line != line; i++)
+            sleep_ns(10000000);
+        return m.status().line == line;
+    };
+    CHECK(line_is("H2 is starting."));
+    m.need(H2Monitor::Need::Page);
+    r.write("run/babble-h2/state", "H2 is stopped.");
+    CHECK(line_is("H2 is stopped."));
+    m.need(H2Monitor::Need::None);
+    r.write("run/babble-h2/state", "H2 is starting.");
+    CHECK_FALSE(line_is("H2 is starting."));
+    m.need(H2Monitor::Need::Row);
+    CHECK(line_is("H2 is starting."));
 }

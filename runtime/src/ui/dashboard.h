@@ -70,8 +70,8 @@ public:
     }
     // Returns true if the user opened the Diagnostics page, so that the runtime can check for an app update.
     bool take_capture_check_request() { return capture_check_request_.exchange(false); }
-    // Returns true while the DSP page shows, which needs the DSP sensors.
-    bool dsp_page_shown() const { return dsp_page_shown_; }
+    // Returns true while the user can see this page.
+    bool shows(DashboardView::Page page) const { return shown_page_ == int(page); }
     // Returns true if the user clicked the update pill.
     bool take_update_request() { return update_request_.exchange(false); }
 
@@ -109,7 +109,7 @@ private:
     std::atomic<int> capture_request_{0};
     std::atomic<bool> capture_check_request_{false};
     std::atomic<bool> update_request_{false};
-    std::atomic<bool> dsp_page_shown_{false};
+    std::atomic<int> shown_page_{-1};   // This is -1 while the tab is closed.
     bool drawn_restart_armed_ = false;
 
     // Only the dashboard thread uses these members.

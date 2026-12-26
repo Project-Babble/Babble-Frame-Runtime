@@ -101,7 +101,7 @@ void read_details(const fs::path &path, H2Status &out) {
 
 }
 
-H2Status read_h2_status(const fs::path &root, bool sensors) {
+H2Status read_h2_status(const fs::path &root, bool page) {
     H2Status out;
     std::error_code ec;
     out.installed = fs::exists(root / "etc/systemd/system/babble-h2-boot.service", ec);
@@ -118,9 +118,9 @@ H2Status read_h2_status(const fs::path &root, bool sensors) {
     else if (alive)
         out.state = fs::exists(root / "run/babble-eye/ring.sock", ec) ? H2Status::State::Running
                                                                       : H2Status::State::Starting;
-    if (alive)
+    if (page && alive)
         read_details(run / "status.json", out);
-    if (sensors)
+    if (page)
         read_sensors(root / "sys/class", out);
     return out;
 }
@@ -128,7 +128,8 @@ H2Status read_h2_status(const fs::path &root, bool sensors) {
 void H2Monitor::start(ThreadSpec thread, fs::path root) {
     stop();
     root_ = std::move(root);
-    stop_ = shown_ = false;
+    stop_ = false;
+    need_ = Need::None;
     thread_ = start_thread(std::move(thread), [this] { run(); });
 }
 
@@ -142,10 +143,10 @@ void H2Monitor::stop() {
         thread_.join();
 }
 
-void H2Monitor::show(bool on) {
+void H2Monitor::need(Need n) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (std::exchange(shown_, on) == on)
+        if (std::exchange(need_, n) == n)
             return;
     }
     cv_.notify_all();
@@ -158,13 +159,20 @@ H2Status H2Monitor::status() const {
 
 void H2Monitor::run() {
     std::unique_lock<std::mutex> lock(mutex_);
-    while (!stop_) {
-        const bool shown = shown_;
-        lock.unlock();
-        H2Status fresh = read_h2_status(root_, shown);
-        lock.lock();
-        status_ = std::move(fresh);
-        cv_.wait_for(lock, std::chrono::seconds(shown ? 1 : 5), [&] { return stop_ || shown_ != shown; });
+    // The first read tells if Settings has a DSP row.
+    for (bool first = true; !stop_; first = false) {
+        const Need need = need_;
+        auto changed = [&] { return stop_ || need_ != need; };
+        if (need != Need::None || first) {
+            lock.unlock();
+            H2Status fresh = read_h2_status(root_, need == Need::Page);
+            lock.lock();
+            status_ = std::move(fresh);
+        }
+        if (need == Need::None)
+            cv_.wait(lock, changed);
+        else
+            cv_.wait_for(lock, std::chrono::seconds(need == Need::Page ? 1 : 5), changed);
     }
 }
 

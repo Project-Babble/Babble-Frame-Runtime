@@ -49,7 +49,7 @@ void Dashboard::stop() {
     if (thread_.joinable())
         thread_.join();
     destroy_overlays();
-    dsp_page_shown_ = false;
+    shown_page_ = -1;
     // Keep the GPU objects because a later start() uses them again.
     connection_ = 0;
     pointer_.reset();
@@ -462,7 +462,7 @@ void Dashboard::run() {
                 hover_ = view_.hit_at(pointer_);   // The hit areas move if the page changed.
             }
         }
-        dsp_page_shown_ = visible_ && view_.page() == DashboardView::Page::Dsp;
+        shown_page_ = visible_ ? int(view_.page()) : -1;
         // Run at about 60 Hz when the tab is open and at 5 Hz when it is closed.
         sleep_ns(visible_ ? 16000000 : 200000000);
     }
