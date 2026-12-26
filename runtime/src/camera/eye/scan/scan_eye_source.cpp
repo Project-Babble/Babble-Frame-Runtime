@@ -351,18 +351,22 @@ void ScanEyeSource::stream(const Ring &ring) {
             camera_rate_.set(uint64_t(std::lround(fps)));
             next_second = now + 1000000000ull;
         }
-        for (size_t k = 0; k < watcher.size(); k++) {
-            uint64_t first = 0;
-            const auto ev = watcher.poll(arena_, k, now, tmp.data(), copy_len_, &first);
-            if (ev == SlotWatcher::Event::None)
-                continue;
+        if (watcher.look(arena_, now))
             last_change = now;
-            if (ev == SlotWatcher::Event::Torn)
-                torn_copies_.add();
-            if (ev != SlotWatcher::Event::Frame)
-                continue;
+        bool wait[2] = {false, false};   // An older frame of this camera is not complete yet.
+        for (size_t k : watcher.changed()) {
             const int g = ring.group[k];
-            const uint64_t t = header_stamp(tmp.data());
+            if (wait[g] || !watcher.ready(arena_, k, now, 0)) {
+                wait[g] = true;
+                continue;
+            }
+            const uint64_t t = watcher.stamp(k);
+            arena_.copy(ring.off[k] - kHeaderBytes, tmp.data(), copy_len_);
+            if (!watcher.confirm(arena_, k, now)) {
+                torn_copies_.add();
+                wait[g] = true;
+                continue;
+            }
             if (t <= last_stamp[g]) {
                 stale_frames_.add();
                 continue;

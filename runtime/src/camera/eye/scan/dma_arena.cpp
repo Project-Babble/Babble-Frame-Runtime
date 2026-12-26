@@ -29,6 +29,14 @@ inline void drop_line(const uint8_t *p) {
 #endif
 }
 
+void drop_lines(const uint8_t *p, size_t len) {
+    const size_t line = cache_line();
+    uintptr_t a = reinterpret_cast<uintptr_t>(p) & ~uintptr_t(line - 1);
+    const uintptr_t end = reinterpret_cast<uintptr_t>(p) + len;
+    for (; a < end; a += line)
+        drop_line(reinterpret_cast<const uint8_t *>(a));
+}
+
 inline void barrier() {
 #if defined(__aarch64__)
     asm volatile("dsb ish" : : : "memory");
@@ -40,11 +48,7 @@ inline void barrier() {
 }
 
 void invalidate(const uint8_t *p, size_t len) {
-    const size_t line = cache_line();
-    uintptr_t a = reinterpret_cast<uintptr_t>(p) & ~uintptr_t(line - 1);
-    const uintptr_t end = reinterpret_cast<uintptr_t>(p) + len;
-    for (; a < end; a += line)
-        drop_line(reinterpret_cast<const uint8_t *>(a));
+    drop_lines(p, len);
     barrier();
 }
 
@@ -71,6 +75,19 @@ void DmaArena::copy(size_t off, uint8_t *out, size_t len) const {
     assert(off + len <= len_);
     invalidate(ptr_ + off, len);
     memcpy(out, ptr_ + off, len);
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+}
+
+void DmaArena::copy_each(std::span<const size_t> off, size_t len, uint8_t *out) const {
+    for (size_t o : off) {
+        assert(o + len <= len_);
+        drop_lines(ptr_ + o, len);
+    }
+    barrier();
+    for (size_t o : off) {
+        memcpy(out, ptr_ + o, len);
+        out += len;
+    }
     std::atomic_signal_fence(std::memory_order_seq_cst);
 }
 

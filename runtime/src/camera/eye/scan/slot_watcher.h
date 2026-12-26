@@ -1,13 +1,14 @@
 #pragma once
 
 // Watches the slots of a found ring and copies each new frame only when it is complete.
-// SlotWatcher is ported from eyecam's SlotStates (tools/eyecam/src/bin/eyecam-rec.rs) and CamRate
-// (tools/eyecam/src/livesvc.rs) in https://github.com/sasaken1102r/frameeyeosc.
+// CamRate is ported from eyecam (tools/eyecam/src/livesvc.rs in https://github.com/sasaken1102r/frameeyeosc), and
+// SlotWatcher follows its SlotStates (tools/eyecam/src/bin/eyecam-rec.rs).
 // StampPairer is new: eyecam processes each eye alone, but this runtime needs stereo pairs.
 
 #include "camera/eye/scan/dma_arena.h"
 #include "camera/eye/scan/eye_ring.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -16,67 +17,102 @@
 
 namespace babble::eyescan {
 
-// For each slot: the last fingerprint and header seen, and since when the slot has changed.
-class SlotWatcher {
-public:
-    enum class Event {
-        None,      // No change.
-        Changed,   // The slot is being written, or was written since the last poll.
-        Torn,      // The slot changed during the copy, so the copy was dropped.
-        Frame,     // A complete new frame is in `buf`. It started to change at `*first_ns`.
-    };
-
-    void reset(const DmaArena &arena, const std::vector<size_t> &off) {
-        off_ = off;
-        fp_.resize(off.size());
-        header_.resize(off.size());
-        dirty_since_.assign(off.size(), 0);
-        for (size_t k = 0; k < off.size(); k++) {
-            arena.copy(off[k] - kHeaderBytes, header_[k].data(), kHeaderBytes);
-            fp_[k] = arena.fingerprint(off[k], kFrameBytes);
-        }
-    }
-
-    size_t size() const { return off_.size(); }
-
-    // A slot is copied when its frame and header did not change over one poll. The copy is kept only if the slot did
-    // not change during the copy, so a frame that is being written is never sent half old. `buf` gets `copy_len`
-    // bytes from the start of the slot header.
-    Event poll(const DmaArena &arena, size_t k, uint64_t now_ns, uint8_t *buf, size_t copy_len, uint64_t *first_ns) {
-        const size_t off = off_[k];
-        const uint64_t fp = arena.fingerprint(off, kFrameBytes);
-        std::array<uint8_t, kHeaderBytes> header;
-        arena.copy(off - kHeaderBytes, header.data(), kHeaderBytes);
-        if (fp != fp_[k] || header != header_[k]) {
-            fp_[k] = fp;
-            header_[k] = header;
-            if (!dirty_since_[k])
-                dirty_since_[k] = now_ns;
-            return Event::Changed;
-        }
-        if (!dirty_since_[k])
-            return Event::None;
-        arena.copy(off - kHeaderBytes, buf, copy_len);
-        if (arena.fingerprint(off, kFrameBytes) != fp || memcmp(buf, header.data(), kHeaderBytes) != 0)
-            return Event::Torn;
-        *first_ns = dirty_since_[k];
-        dirty_since_[k] = 0;
-        return Event::Frame;
-    }
-
-private:
-    std::vector<size_t> off_;
-    std::vector<uint64_t> fp_;
-    std::vector<std::array<uint8_t, kHeaderBytes>> header_;
-    std::vector<uint64_t> dirty_since_;   // 0 when the slot did not change.
-};
-
 // The camera timestamp at the start of a slot header (u64 LE, CLOCK_MONOTONIC_RAW ns).
 inline uint64_t header_stamp(const uint8_t *header) {
     uint64_t t;
     memcpy(&t, header, sizeof(t));
     return t;
 }
+
+// Finds new frames from the slot headers alone, one cache line each, and reads the pixels only of a slot whose header
+// changed. The order in which the header and the pixels are written is not known, so a changed slot must also stay the
+// same for one poll and during the copy.
+class SlotWatcher {
+public:
+    void reset(const DmaArena &arena, const std::vector<size_t> &off) {
+        slots_.assign(off.size(), {});
+        off_.clear();
+        for (size_t o : off)
+            off_.push_back(o - kHeaderBytes);
+        headers_.resize(off.size() * kHeaderBytes);
+        look_.resize(headers_.size());
+        arena.copy_each(off_, kHeaderBytes, headers_.data());
+    }
+
+    // Reads all headers and returns true if one changed.
+    bool look(const DmaArena &arena, uint64_t now_ns) {
+        arena.copy_each(off_, kHeaderBytes, look_.data());
+        if (look_ == headers_)
+            return false;
+        for (size_t k = 0; k < slots_.size(); k++) {
+            if (memcmp(&look_[k * kHeaderBytes], &headers_[k * kHeaderBytes], kHeaderBytes) == 0)
+                continue;
+            slots_[k].have_fp = false;
+            if (!slots_[k].changed_ns)
+                slots_[k].changed_ns = now_ns;
+        }
+        headers_.swap(look_);
+        return true;
+    }
+
+    // The changed slots that done() or confirm() did not finish yet, oldest camera timestamp first.
+    const std::vector<size_t> &changed() {
+        order_.clear();
+        for (size_t k = 0; k < slots_.size(); k++)
+            if (slots_[k].changed_ns)
+                order_.push_back(k);
+        std::sort(order_.begin(), order_.end(), [&](size_t a, size_t b) { return stamp(a) < stamp(b); });
+        return order_;
+    }
+
+    uint64_t stamp(size_t k) const { return header_stamp(&headers_[k * kHeaderBytes]); }
+    uint64_t changed_ns(size_t k) const { return slots_[k].changed_ns; }
+
+    // The first call for a changed slot takes its fingerprint, and later calls are true after `quiet_ns`. Then copy the
+    // frame and call confirm().
+    bool ready(const DmaArena &arena, size_t k, uint64_t now_ns, uint64_t quiet_ns) {
+        Slot &s = slots_[k];
+        if (s.have_fp)
+            return now_ns - s.fp_ns >= quiet_ns;
+        take_fingerprint(arena, k, now_ns);
+        return false;
+    }
+
+    // True when the slot did not change from the fingerprint of ready() to now, so the copy is one complete frame.
+    bool confirm(const DmaArena &arena, size_t k, uint64_t now_ns) {
+        const uint64_t before = slots_[k].fp;
+        take_fingerprint(arena, k, now_ns);
+        std::array<uint8_t, kHeaderBytes> header;
+        arena.copy(off_[k], header.data(), kHeaderBytes);
+        if (slots_[k].fp != before || memcmp(header.data(), &headers_[k * kHeaderBytes], kHeaderBytes) != 0)
+            return false;
+        done(k);
+        return true;
+    }
+
+    void done(size_t k) {
+        slots_[k].changed_ns = 0;
+        slots_[k].have_fp = false;
+    }
+
+private:
+    struct Slot {
+        uint64_t changed_ns = 0;   // When the header change was seen, or 0 without a new frame.
+        bool have_fp = false;
+        uint64_t fp = 0, fp_ns = 0;
+    };
+
+    void take_fingerprint(const DmaArena &arena, size_t k, uint64_t now_ns) {
+        slots_[k].fp = arena.fingerprint(off_[k] + kHeaderBytes, kFrameBytes);
+        slots_[k].fp_ns = now_ns;
+        slots_[k].have_fp = true;
+    }
+
+    std::vector<size_t> off_;        // The start of each slot header.
+    std::vector<uint8_t> headers_, look_;
+    std::vector<Slot> slots_;
+    std::vector<size_t> order_;
+};
 
 // One camera's frame rate from its timestamps over the last 2 s. Starts again when the frames stop for 1 s.
 class CamRate {

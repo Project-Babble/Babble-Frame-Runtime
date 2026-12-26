@@ -393,32 +393,48 @@ TEST_CASE("eye scan: a full ring is always four and four") {
     CHECK_FALSE(each_group_full({0, 1, 1, 1, 1}));
 }
 
-TEST_CASE("eye scan: the slot watcher copies a frame only after it is stable") {
+TEST_CASE("eye scan: the slot watcher accepts a frame only when it is stable") {
     std::vector<uint8_t> buf(4u << 20, 0);
-    const size_t off = 0x1000 + kHeaderBytes;   // One slot.
+    const std::vector<size_t> off = {0x1000 + kHeaderBytes, 0x100000 + kHeaderBytes};
     DmaArena arena(buf.data(), buf.size());
     SlotWatcher w;
-    w.reset(arena, {off});
-    std::vector<uint8_t> copy(kHeaderBytes + kFrameBytes);
-    uint64_t first = 0;
-    CHECK(w.poll(arena, 0, 1000, copy.data(), copy.size(), &first) == SlotWatcher::Event::None);
-    // A new frame: the header (timestamp) and the pixels change.
-    const uint64_t stamp = 123456789;
-    memcpy(&buf[off - kHeaderBytes], &stamp, 8);
-    for (size_t i = 0; i < kFrameBytes; i++)
-        buf[off + i] = uint8_t(40 + i % 13);
-    CHECK(w.poll(arena, 0, 2000, copy.data(), copy.size(), &first) == SlotWatcher::Event::Changed);
-    // Still changing: no copy yet, and the first change time stays.
-    buf[off + 5000] ^= 0xff;
-    buf[off + kFrameBytes / 512 * 10] ^= 0xff;   // A sampled byte, so that the fingerprint sees it.
-    CHECK(w.poll(arena, 0, 3000, copy.data(), copy.size(), &first) == SlotWatcher::Event::Changed);
-    // Stable for one poll: the frame comes out with its header.
-    CHECK(w.poll(arena, 0, 4000, copy.data(), copy.size(), &first) == SlotWatcher::Event::Frame);
-    CHECK(first == 2000);
-    CHECK(header_stamp(copy.data()) == stamp);
-    CHECK(memcmp(copy.data() + kHeaderBytes, &buf[off], kFrameBytes) == 0);
-    // The same frame does not come out again.
-    CHECK(w.poll(arena, 0, 5000, copy.data(), copy.size(), &first) == SlotWatcher::Event::None);
+    w.reset(arena, off);
+    auto stamp = [&](size_t k, uint64_t t) { memcpy(&buf[off[k] - kHeaderBytes], &t, 8); };
+    CHECK_FALSE(w.look(arena, 1000));
+    CHECK(w.changed().empty());
+    // Pixels without a new header are not a frame.
+    buf[off[0]] ^= 0xff;
+    CHECK_FALSE(w.look(arena, 1500));
+
+    stamp(0, 123);
+    CHECK(w.look(arena, 2000));
+    REQUIRE(w.changed() == std::vector<size_t>{0});
+    CHECK(w.stamp(0) == 123);
+    CHECK_FALSE(w.ready(arena, 0, 2000, 0));   // The first look takes the fingerprint.
+    CHECK_FALSE(w.look(arena, 3000));
+    CHECK_FALSE(w.ready(arena, 0, 3000, 2000));
+    CHECK(w.ready(arena, 0, 4000, 2000));
+    buf[off[0] + kFrameBytes / 512 * 10] ^= 0xff;   // A sampled byte, so that the fingerprint sees it.
+    CHECK_FALSE(w.confirm(arena, 0, 4000));
+    CHECK(w.ready(arena, 0, 5000, 0));
+    // The header changes during the copy.
+    stamp(0, 124);
+    CHECK_FALSE(w.confirm(arena, 0, 5000));
+    CHECK(w.look(arena, 6000));
+    CHECK_FALSE(w.ready(arena, 0, 6000, 0));
+    CHECK(w.changed_ns(0) == 2000);
+    CHECK(w.ready(arena, 0, 7000, 0));
+    CHECK(w.confirm(arena, 0, 7000));
+    CHECK(w.changed().empty());
+    CHECK_FALSE(w.look(arena, 8000));
+
+    // The slots come in the order of their timestamps.
+    stamp(0, 301);
+    stamp(1, 300);
+    CHECK(w.look(arena, 9000));
+    CHECK(w.changed() == std::vector<size_t>{1, 0});
+    w.done(1);
+    CHECK(w.changed() == std::vector<size_t>{0});
 }
 
 TEST_CASE("eye scan: the camera rate comes from the timestamps and follows a change") {
