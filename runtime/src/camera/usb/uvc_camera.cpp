@@ -117,6 +117,7 @@ bool Camera::open(const usb::Found &found, const Mode &mode, std::string *error)
               probe_.max_payload_transfer_size);
     if (!probe_.max_video_frame_size)
         probe_.max_video_frame_size = frame_.max_frame_bytes;
+    limit_probe(probe_, frame_);
     // Commit the block that the camera answered, so that its own fields stay as it set them.
     if (accepted)
         block = got;

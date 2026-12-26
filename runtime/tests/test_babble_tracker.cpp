@@ -326,6 +326,26 @@ TEST_CASE("UVC probe blocks have the version's length and round-trip") {
     CHECK_FALSE(uvc::decode_probe(b.data(), 20));
 }
 
+TEST_CASE("sizes that a camera reports are limited") {
+    uvc::FrameSize f;
+    f.width = 640;
+    f.height = 480;
+    uvc::Probe p;
+    p.max_video_frame_size = 614400;
+    p.max_payload_transfer_size = 3072;
+    uvc::limit_probe(p, f);
+    CHECK(p.max_video_frame_size == 614400);
+    CHECK(p.max_payload_transfer_size == 3072);
+    p.max_video_frame_size = 0xffffffff;
+    p.max_payload_transfer_size = 0xffff0c00;   // Some cameras report this for 3072 bytes.
+    uvc::limit_probe(p, f);
+    CHECK(p.max_video_frame_size == 640 * 480 * 4 + 64 * 1024);
+    CHECK(p.max_payload_transfer_size == 3072);
+    p.max_payload_transfer_size = 0x7fffffff;
+    uvc::limit_probe(p, f);
+    CHECK(p.max_payload_transfer_size == 4 * 1024 * 1024);
+}
+
 TEST_CASE("UVC frames are rebuilt from payloads: EOF, FID toggles, errors, size limits") {
     uvc::FrameAssembler a(16);
     CHECK_FALSE(push(a, payload(0, false, {1, 2})));
@@ -369,6 +389,18 @@ TEST_CASE("a Babble tracker frame decodes to 240x240 grayscale") {
     // The decoder refuses a buffer that is too small and does not overrun it.
     CHECK_FALSE(jpeg::decode_gray(jpg.data(), jpg.size(), px.data(), 100, &w, &h));
     CHECK_FALSE(jpeg::decode_gray(jpg.data(), 10, px.data(), px.size(), &w, &h));
+}
+
+TEST_CASE("a JPEG that claims a huge size fails before the decode") {
+    auto jpg = read_file("babble_tracker_frame.jpg");
+    size_t i = 2;
+    while (jpg[i + 1] != 0xc0)
+        i += 2 + size_t(jpg[i + 2] << 8 | jpg[i + 3]);
+    std::vector<uint8_t> px(240 * 240);
+    int w = 0, h = 0;
+    jpg[i + 5] = jpg[i + 7] = 0x20;   // This is 8432x8432.
+    CHECK_FALSE(jpeg::decode_gray(jpg.data(), jpg.size(), px.data(), px.size(), &w, &h));
+    CHECK(w == 0);   // The decoder did not run.
 }
 
 TEST_CASE("a JPEG with padding after its end decodes, and one without an end does not") {

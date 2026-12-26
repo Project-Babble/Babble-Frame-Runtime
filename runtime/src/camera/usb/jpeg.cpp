@@ -1,5 +1,6 @@
 #include "camera/usb/jpeg.h"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -46,28 +47,39 @@ constexpr uint8_t kStandardTables[] = {
     0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa,
 };
 
-// Returns true if the JPEG has a Huffman table before its first scan.
-bool has_huffman_table(const uint8_t *data, size_t size) {
+struct Header {
+    size_t pixels = 0;
+    bool huffman = false;   // True if a Huffman table comes before the first scan.
+};
+
+// Reads the segments of a JPEG before its first scan.
+Header read_header(const uint8_t *data, size_t size) {
+    Header h;
     for (size_t i = 2; i + 4 <= size;) {
         const uint8_t marker = data[i + 1];
         if (data[i] != 0xff || marker == 0xff) {   // Padding can come before a marker.
             i++;
             continue;
         }
-        if (marker == 0xc4)
-            return true;
         if (marker == 0xda)
-            return false;
+            break;
+        if (marker == 0xc4)
+            h.huffman = true;
+        else if (marker >= 0xc0 && marker <= 0xc2 && i + 9 <= size)
+            h.pixels = std::max(h.pixels, size_t(data[i + 5] << 8 | data[i + 6]) * size_t(data[i + 7] << 8 | data[i + 8]));
         i += 2 + size_t(data[i + 2] << 8 | data[i + 3]);
     }
-    return false;
+    return h;
 }
 
 }
 
 bool decode_gray(const uint8_t *data, size_t size, uint8_t *out, size_t capacity, int *width, int *height) {
+    const Header header = read_header(data, size);
+    if (!header.pixels || header.pixels > capacity)
+        return false;   // Check this first, because stb_image allocates the size that the header claims.
     std::vector<uint8_t> full;
-    if (size > 2 && !has_huffman_table(data, size)) {
+    if (!header.huffman) {
         full.reserve(size + sizeof(kStandardTables));
         full.assign(data, data + 2);
         full.insert(full.end(), std::begin(kStandardTables), std::end(kStandardTables));

@@ -97,6 +97,8 @@ std::vector<uint8_t> encode_probe(const Probe &p, uint16_t bcd_uvc);
 // Writes the hint, the format, the frame and the interval of p into a probe block, and keeps its other fields.
 void apply_probe(uint8_t *block, size_t size, const Probe &p);
 std::optional<Probe> decode_probe(const uint8_t *data, size_t size);
+// Limits the sizes that the camera reports to what a frame of this size can need.
+void limit_probe(Probe &p, const FrameSize &frame);
 
 // Builds frames from payload transfers and drops a frame with an error bit or more than max_bytes.
 class FrameAssembler {

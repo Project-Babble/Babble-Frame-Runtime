@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 
 namespace {
 const babble::log::Logger LOG("usb");
@@ -260,7 +261,14 @@ bool BabbleUsbSource::start(const usb::Found &dev) {
     opened_ = false;
     limiter_.reset();
     active_id_ = usb::device_id(dev);
-    thread_ = start_thread(thread_spec_, [this, dev, mode = s.mode] { run(dev, mode); });
+    thread_ = start_thread(thread_spec_, [this, dev, mode = s.mode] {
+        try {
+            run(dev, mode);
+        } catch (const std::exception &e) {   // An example is a failed allocation, which must not end the runtime.
+            thread_error_ = usb::device_label(dev) + ": " + e.what();
+            failed_ = true;
+        }
+    });
     return true;
 }
 
