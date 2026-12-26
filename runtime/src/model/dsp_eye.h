@@ -176,16 +176,20 @@ public:
     void turn_off(const char *note);
     // The state of the eye model for the DSP page, which any thread can read.
     struct Info {
+        bool pairs = false;   // False if no pair came for kIdleNs, and then the other values are empty.
         bool on_dsp = false;
         std::optional<bool> same_model;   // Empty if no guest answered.
         std::optional<uint64_t> pair_ns;  // The time of a pair on the processor that runs it now.
         std::optional<uint64_t> missed;   // The missed pairs in the last full minute, or empty without a guest.
         uint64_t model_id = 0;            // The eye model of BFR.
     };
-    Info info() const;
+    // The eye cameras do not run if the last pair is older than this.
+    static constexpr uint64_t kIdleNs = 2000000000ull;
+    // The caller gives the time of the last pair on any processor, or 0 if there was none.
+    Info info(uint64_t now, uint64_t last_pair_ns) const;
     // Returns one line for the settings page, and any thread can call it.
     // The H2 service gives h2_state, which tells why there is no guest, or is empty.
-    std::string state_line(uint64_t now, const std::string &h2_state = {}) const;
+    std::string state_line(uint64_t now, uint64_t last_pair_ns, const std::string &h2_state = {}) const;
     void add_stats(StatsRegistry &stats, const std::string &prefix);
     const DspPolicy &policy() const { return policy_; }
     const Counts &counts() const { return counts_; }

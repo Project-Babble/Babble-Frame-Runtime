@@ -968,6 +968,8 @@ void DashboardView::render_dsp(Canvas &c, const std::vector<Choice> &choices, co
     };
     using Lines = std::vector<std::pair<const char *, std::string>>;
     Lines eyes, chip;
+    if (dsp.no_pairs)
+        eyes.emplace_back("Eye Cameras", "Not running");
     if (dsp.on_dsp)
         eyes.emplace_back("Runs On", *dsp.on_dsp ? "DSP" : "CPU");
     if (dsp.pair_ms)

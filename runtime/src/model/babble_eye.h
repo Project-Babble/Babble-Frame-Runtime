@@ -39,6 +39,7 @@ private:
     std::unique_ptr<DspRunner> dsp_;
     std::atomic<bool> dsp_on_{false};
     uint64_t dsp_model_id_ = 0;
+    std::atomic<uint64_t> last_pair_ns_{0};   // The time of the last pair, for the DSP page.
     const char *dsp_block_ = nullptr;   // This tells why the DSP can never run this eye model, or is null.
     LatencyStat cpu_kit_;
     double widen_gain_ = 0.8;   // Widen is the eye kit Widen head / this gain, if the kit has the head and it is > 0.

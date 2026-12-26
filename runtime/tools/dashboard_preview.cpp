@@ -301,9 +301,14 @@ int main(int argc, char **argv) {
         error.dsp.pair_ms = 1.3;
         error.dsp.gaze_hz = 90;
         error.dsp.model = "0731e72e";
+        Status cameras_off = today;
+        cameras_off.choice_hints[row] = "The eye cameras are not running.";
+        cameras_off.dsp = {today.dsp.h2, true};
+        cameras_off.dsp.gaze_hz = 0;
+        cameras_off.dsp.model = "0731e72e";
         const std::pair<const char *, const Status *> states[] = {
             {"good", &good}, {"today", &today}, {"wrong_model", &wrong}, {"starting", &starting_h2}, {"error", &error},
-            {"not_installed", &tracking}};
+            {"cameras_off", &cameras_off}, {"not_installed", &tracking}};
         for (const auto &[name, st] : states) {
             view.set_page(DashboardView::Page::Dsp);
             view.render(c, *st, choices, std::nullopt);

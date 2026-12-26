@@ -219,13 +219,13 @@ std::string BabbleEye::option_state(const std::string &key) const {
     std::string h2_state;
     std::ifstream file("/run/babble-h2/state");
     std::getline(file, h2_state);
-    return dsp_->state_line(mono_ns(), h2_state);
+    return dsp_->state_line(mono_ns(), last_pair_ns_, h2_state);
 }
 
 std::optional<DspRunner::Info> BabbleEye::dsp_info() const {
     if (!dsp_ || !tracking_on_)
         return std::nullopt;
-    DspRunner::Info i = dsp_->info();
+    DspRunner::Info i = dsp_->info(mono_ns(), last_pair_ns_);
     i.model_id = dsp_model_id_;
     return i;
 }
@@ -297,6 +297,7 @@ void BabbleEye::process(const StereoFrame &sf) {
     EyeKit::Result kr;
     EyeKit::Timing kt;
     const uint64_t t0 = mono_ns();
+    last_pair_ns_.store(t0, std::memory_order_relaxed);
     const auto views = canonical(sf);
     const uint64_t period = sf.period_ns ? sf.period_ns : uint64_t(1e9 / std::max(update_rate_.hz(), 15.0));
     // The wait counts from the time when BFR saw the frames, because the camera timestamp is some milliseconds older.

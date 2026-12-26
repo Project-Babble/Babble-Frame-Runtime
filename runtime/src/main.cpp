@@ -1380,7 +1380,9 @@ int main(int argc, char **argv) {
                 for (auto &p : pipelines)
                     if (const auto *eye = dynamic_cast<const BabbleEye *>(p.get()))
                         if (const auto info = eye->dsp_info()) {
-                            dsp.on_dsp = info->on_dsp;
+                            dsp.no_pairs = !info->pairs;
+                            if (info->pairs)
+                                dsp.on_dsp = info->on_dsp;
                             if (info->pair_ns)
                                 dsp.pair_ms = std::round(double(*info->pair_ns) / 1e5) / 10;
                             if (info->missed)

@@ -161,6 +161,7 @@ struct UpdateNotice {
 // The H2 hypervisor and the eye model for the DSP page, where an empty value has no line.
 struct DspStatus {
     H2Status h2{};
+    bool no_pairs = false;              // True if the eye cameras do not run, so the eye model has no values.
     std::optional<bool> on_dsp{};       // True if the eye model runs on the DSP now.
     std::optional<double> pair_ms{};    // The time for one pair of eye images.
     std::optional<int> missed{};        // The pairs that the DSP missed in the last minute.

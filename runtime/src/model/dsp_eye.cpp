@@ -434,8 +434,17 @@ void DspRunner::turn_off(const char *note) {
     show_mode(now);
 }
 
-DspRunner::Info DspRunner::info() const {
+namespace {
+bool idle(uint64_t now, uint64_t last_pair_ns) {
+    return !last_pair_ns || now > last_pair_ns + DspRunner::kIdleNs;
+}
+}
+
+DspRunner::Info DspRunner::info(uint64_t now, uint64_t last_pair_ns) const {
     Info i;
+    if (idle(now, last_pair_ns))
+        return i;
+    i.pairs = true;
     const auto mode = DspPolicy::Mode(counts_.mode.get());
     i.on_dsp = mode == DspPolicy::Mode::Active;
     if (const int same = same_model_; same >= 0)
@@ -447,13 +456,13 @@ DspRunner::Info DspRunner::info() const {
     return i;
 }
 
-std::string DspRunner::state_line(uint64_t now, const std::string &h2_state) const {
+std::string DspRunner::state_line(uint64_t now, uint64_t last_pair_ns, const std::string &h2_state) const {
+    if (idle(now, last_pair_ns))
+        return "The eye cameras are not running.";
     if (const char *note = note_)
         return std::string("On the CPU. ") + note;
     const uint64_t since = since_ns_;
-    if (!since)
-        return "Waiting for the eye cameras.";
-    const uint64_t minutes = now > since ? (now - since) / 60000000000ull : 0;
+    const uint64_t minutes = since && now > since ? (now - since) / 60000000000ull : 0;
     char time[32], line[160];
     if (minutes)
         snprintf(time, sizeof time, "for %" PRIu64 " min", minutes);
