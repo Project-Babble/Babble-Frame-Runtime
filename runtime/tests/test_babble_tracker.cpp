@@ -179,6 +179,21 @@ TEST_CASE("a device with two video interfaces gives the formats of one interface
     CHECK(info->formats.size() == 1);
 }
 
+TEST_CASE("frame sizes that do not fit in the frame buffers are not offered") {
+    auto all = read_file("hd_camera_1e45_0209_descriptors.bin");
+    size_t i = 18;
+    while (!(all[i + 1] == 0x24 && all[i + 2] == 7))   // Find the first MJPEG frame descriptor.
+        i += all[i];
+    const uint16_t w = 2592, h = 1944;
+    all[i + 5] = w & 0xff, all[i + 6] = w >> 8, all[i + 7] = h & 0xff, all[i + 8] = h >> 8;
+    const auto info = uvc::parse_config(all.data() + 18, all.size() - 18);
+    REQUIRE(info);
+    CHECK(info->formats[0].frames.size() == 4);
+    const auto p = uvc::pick_mode(*info, {uvc::FormatKind::Mjpeg, w, h, 30});
+    REQUIRE(p);
+    CHECK(size_t(p->frame->width) * p->frame->height <= uvc::kMaxPixels);
+}
+
 TEST_CASE("uncompressed UVC frames convert to grayscale and wrong sizes are rejected") {
     std::vector<uint8_t> out(16);
     int w = 0, h = 0;
@@ -553,6 +568,19 @@ TEST_CASE("the mono face pipeline crops the ROI and rotates before resizing") {
     flip->prepare(f, in.data());
     CHECK(in[112 * 224 + 10] == 0.0f);
     CHECK(in[112 * 224 + 213] == 1.0f);
+
+    // A picture that is wider than 1024 pixels is not cut.
+    std::vector<uint8_t> wide(1920 * 240, 0);
+    for (size_t k = 0; k < wide.size(); k++)
+        wide[k] = k % 1920 < 960 ? 255 : 0;
+    Frame wf;
+    wf.width = wf.stride = 1920;
+    wf.height = 240;
+    wf.data = wide.data();
+    wf.size = wide.size();
+    flip->prepare(wf, in.data());
+    CHECK(in[112 * 224 + 105] == 0.0f);
+    CHECK(in[112 * 224 + 118] == 1.0f);
 
     // The mirror option is gone, because each USB camera has its own flips in the source.
     auto old = make({{"mirror", true}});

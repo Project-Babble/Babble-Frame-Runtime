@@ -29,8 +29,8 @@ uint16_t hex_id(const nlohmann::json &cfg, const char *key, uint16_t fallback) {
     return fallback;
 }
 
-// The largest decoded image that the frame buffers accept, and the size when the mode is not known.
-constexpr size_t kMaxPixels = 1920 * 1080, kFallbackPixels = 640 * 480;
+// The size of the frame buffers when the mode is not known.
+constexpr size_t kFallbackPixels = 640 * 480;
 
 // Undoes the JSON pointer escapes (~1 is "/" and ~0 is "~") in one token of a setting id.
 std::string unescape_token(const std::string &t) {
@@ -253,7 +253,7 @@ bool BabbleUsbSource::start(const usb::Found &dev) {
     const auto desc = usb::config_descriptor(dev);
     if (const auto info = uvc::parse_config(desc.data(), desc.size()))
         if (const auto p = uvc::pick_mode(*info, s.mode))
-            pool_pixels_ = std::min(kMaxPixels, size_t(p->frame->width) * p->frame->height);
+            pool_pixels_ = size_t(p->frame->width) * p->frame->height;
     pool_ = FramePool::create_owned(6, pool_pixels_);
     stop_ = false;
     failed_ = false;

@@ -17,7 +17,6 @@ namespace babble {
 namespace {
 
 constexpr uint32_t kSize = 224;
-constexpr size_t kMaxSide = 1024;   // This is the largest image side, in pixels, that prepare() uses.
 
 bool is_float(DType t) { return t == DType::F32 || t == DType::F16; }
 
@@ -91,9 +90,7 @@ void BabbleMonoFace::prepare(const Frame &f, float *input) {
     img::View cur{f.data, f.width, f.height, f.stride};
     if (roi_.w && roi_.h && roi_.x + roi_.w <= f.width && roi_.y + roi_.h <= f.height)
         cur = {f.data + size_t(roi_.y) * f.stride + roi_.x, roi_.w, roi_.h, f.stride};
-    const uint32_t w = std::min<uint32_t>(cur.width, kMaxSide), h = std::min<uint32_t>(cur.height, kMaxSide);
-    cur.width = w;
-    cur.height = h;
+    const uint32_t w = cur.width, h = cur.height;
     // The USB source already applies the rotation and flips of each camera, so these are for special setups.
     if ((gain_ != 1.0f || flip_h_ || flip_v_ || quarter_turns_) && tmp_a_.size() < size_t(w) * h) {
         tmp_a_.resize(size_t(w) * h);

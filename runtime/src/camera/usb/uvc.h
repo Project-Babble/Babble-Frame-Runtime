@@ -19,6 +19,9 @@ const char *format_label(FormatKind kind);
 // Returns the kind for a setting name, or Unknown.
 FormatKind format_from_key(const std::string &key);
 
+// The largest image that the frame buffers accept, because the parser skips larger sizes.
+inline constexpr size_t kMaxPixels = 1920 * 1080;
+
 struct FrameSize {
     uint8_t index = 0;                    // This is bFrameIndex.
     uint16_t width = 0, height = 0;

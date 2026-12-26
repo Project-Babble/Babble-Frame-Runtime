@@ -153,7 +153,8 @@ std::optional<Info> parse_config(const uint8_t *data, size_t size, std::string *
                     for (size_t k = 0; k < n && 26 + 4 * (k + 1) <= len; k++)
                         f.intervals.push_back(u32(d + 26 + 4 * k));
                 }
-                cur_format->frames.push_back(f);
+                if (const size_t px = size_t(f.width) * f.height; px && px <= kMaxPixels)
+                    cur_format->frames.push_back(f);
             } else if (cur_sub == kStreamingSub && sub != kVsFrameMjpeg && sub != kVsFrameUncompressed) {
                 cur_format = nullptr;   // The frame descriptors of another format type follow.
             }
