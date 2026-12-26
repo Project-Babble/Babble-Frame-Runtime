@@ -339,7 +339,7 @@ void DspRunner::open(uint64_t now) {
     const DspGuest::Open got = guest_->open(socket_, &why);
     const bool wrong = got == DspGuest::Open::WrongModel;
     same_model_ = wrong ? 0 : got == DspGuest::Open::Ok ? 1 : -1;
-    note_ = wrong ? "The DSP guest is for another eye model. Update the H2 guest." : nullptr;
+    note_ = wrong ? "The DSP guest and BFR have different eye models." : nullptr;
     if (got == DspGuest::Open::Ok) {
         policy_.opened(now);
         probe_seq_ = missed_seq_ = 0;
@@ -473,7 +473,7 @@ std::string DspRunner::state_line(uint64_t now, uint64_t last_pair_ns, bool h2_d
         return "On the CPU. H2 gives no eye guest.";
     if (mode != DspPolicy::Mode::Active)
         snprintf(line, sizeof line, "On the CPU %s: %s. %s", time, state_why_.load(),
-                 mode == DspPolicy::Mode::Probing ? "Still testing the DSP." : "Looks for the DSP every second.");
+                 mode == DspPolicy::Mode::Probing ? "Still testing the DSP." : "Still looks for the DSP.");
     else if (share_ >= 0)
         snprintf(line, sizeof line, "On the DSP %s, with %d%% of the pairs in the last minute.", time, share_.load());
     else

@@ -78,7 +78,7 @@ int main(int argc, char **argv) {
     Status tracking{true, Worn::Yes, feed(Health::Working, 119.8), feed(Health::Working, 90.1)};
     tracking.visualizer = AppState::Stopped;
     tracking.choice_hints["/pipelines/eye/dsp/enabled"] =
-        "On the CPU. The DSP guest is for another eye model. Update the H2 guest.";
+        "On the CPU. The DSP guest and BFR have different eye models.";
     // This eye looks left and up, and is wide open.
     tracking.eyes[0] = {true, true, -18, 6, 1.0, 0.6, true, 0.843, true, 0.742, 0.941, true, 0.62, true, 0.3};
     // This eye is half closed and the calibration is not complete.

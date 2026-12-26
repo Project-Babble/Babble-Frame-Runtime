@@ -525,7 +525,7 @@ TEST_CASE("dsp runner: the state line tells where the eyes run") {
     CHECK(s.runner.state_line(5000000 * kMs, 5000000 * kMs).starts_with("On the CPU now"));
     s.guest->broker = false;
     s.run(72, 500 * kMs);
-    CHECK(line() == "On the CPU now: no guest. Looks for the DSP every second.");
+    CHECK(line() == "On the CPU now: no guest. Still looks for the DSP.");
     CHECK(s.runner.state_line(s.now, s.now, true) == "On the CPU. H2 gives no eye guest.");
     s.guest->broker = true;
     s.run(72, 3000 * kMs);
@@ -540,7 +540,7 @@ TEST_CASE("dsp runner: the state line tells where the eyes run") {
     CHECK_FALSE(s.guest->mapped);
     s.guest->finish = [](uint64_t t) { return t + 5 * kMs; };
     s.run(72, 330100 * kMs);
-    CHECK(line() == "On the CPU now: turned off. Looks for the DSP every second.");
+    CHECK(line() == "On the CPU now: turned off. Still looks for the DSP.");
     s.run(72, 333000 * kMs);
     CHECK(s.runner.policy().mode() == Mode::Active);
 }
@@ -598,7 +598,7 @@ TEST_CASE("dsp runner: a guest for another eye model is never used and the setti
     CHECK(s.on_dsp() == 0);
     CHECK(s.guest->seq == 0);
     CHECK(s.runner.policy().mode() == Mode::Offline);
-    const std::string line = "On the CPU. The DSP guest is for another eye model. Update the H2 guest.";
+    const std::string line = "On the CPU. The DSP guest and BFR have different eye models.";
     CHECK(s.runner.state_line(s.now, s.now) == line);
     CHECK(s.runner.state_line(s.now, s.now, true) == line);
     // The right guest is used soon after it starts, and a change back to a wrong one stops the use at once.
