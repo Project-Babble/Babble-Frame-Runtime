@@ -93,6 +93,10 @@ public:
     void want(Consumer c, bool on);
     // Returns true while the file is open and valid.
     bool available() const { return available_.load(); }
+    // Returns true if a consumer needs samples.
+    bool wanted() const { return wanted_.load() != 0; }
+    // Returns the number of samples since the start.
+    uint64_t samples() const { return samples_.total(); }
     // Returns the newest sample if it arrived within max_age_ns.
     std::optional<eye_server::Sample> latest(uint64_t max_age_ns) const;
     // Waits up to timeout_ns for a sample with another number than `seq`, and does not read it.

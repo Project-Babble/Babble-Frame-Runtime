@@ -292,6 +292,7 @@ bool DspRunner::run(const std::array<img::View, 2> &views, uint64_t arrival_ns, 
         open(now);
     if (guest_->ready() && !guest_->alive()) {
         guest_->close();
+        same_model_ = -1;
         policy_.lost(now, "the guest stopped");
     }
     bool done_on_dsp = false;
@@ -337,6 +338,7 @@ void DspRunner::open(uint64_t now) {
     std::string why;
     const DspGuest::Open got = guest_->open(socket_, &why);
     const bool wrong = got == DspGuest::Open::WrongModel;
+    same_model_ = wrong ? 0 : got == DspGuest::Open::Ok ? 1 : -1;
     note_ = wrong ? "The DSP guest is for another eye model. Update the H2 guest." : nullptr;
     if (got == DspGuest::Open::Ok) {
         policy_.opened(now);
@@ -384,6 +386,7 @@ bool DspRunner::run_active(const std::array<img::View, 2> &views, uint64_t arriv
             latency_.add(end - t0);
             const uint64_t trip = end - t0;
             round_trip_ns_ = round_trip_ns_ ? (round_trip_ns_ * 15 + trip) / 16 : trip;
+            dsp_ns_ = round_trip_ns_;
             // Follow a faster pair at once and slower pairs slowly, so the sleep seldom ends late.
             fast_trip_ns_ = !fast_trip_ns_ || trip < fast_trip_ns_ ? trip : fast_trip_ns_ + (trip - fast_trip_ns_) / 64;
             return true;
@@ -426,7 +429,22 @@ void DspRunner::turn_off(const char *note) {
     const uint64_t now = clock_.now();
     policy_.lost(now, "turned off");
     probe_seq_ = missed_seq_ = 0;
+    share_ = same_model_ = -1;
+    dsp_ns_ = cpu_ns_ = 0;
     show_mode(now);
+}
+
+DspRunner::Info DspRunner::info() const {
+    Info i;
+    const auto mode = DspPolicy::Mode(counts_.mode.get());
+    i.on_dsp = mode == DspPolicy::Mode::Active;
+    if (const int same = same_model_; same >= 0)
+        i.same_model = same == 1;
+    if (const uint64_t ns = i.on_dsp ? dsp_ns_ : cpu_ns_)
+        i.pair_ns = ns;
+    if (share_ >= 0 && mode != DspPolicy::Mode::Offline)   // Without a guest there is nothing to miss.
+        i.missed = missed_;
+    return i;
 }
 
 std::string DspRunner::state_line(uint64_t now, const std::string &h2_state) const {
@@ -470,6 +488,7 @@ void DspRunner::log_share(uint64_t now) {
     const uint64_t total = d[0] + d[1] + d[2] + d[3];
     if (!total)
         return;
+    missed_ = d[1];
     share_ = int(100 * d[0] / total);
     auto u = [](uint64_t v) { return (unsigned long long)v; };
     LOG.info("pipeline %s: %.1f%% of %llu pairs on the DSP; on the CPU %llu after a miss, %llu while probing, %llu "

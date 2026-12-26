@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <sys/types.h>
 #include <vector>
@@ -167,9 +168,21 @@ public:
     // Returns true if the DSP gave the result, else the caller must run the pair on the CPU at once.
     bool run(const std::array<img::View, 2> &views, uint64_t arrival_ns, uint64_t period_ns, EyeKit::Result &kr,
              EyeKit::Timing &kt);
-    void cpu_ran(uint64_t ns) { policy_.cpu_ran(ns); }
+    void cpu_ran(uint64_t ns) {
+        policy_.cpu_ran(ns);
+        cpu_ns_ = ns;
+    }
     // Disconnects from the guest, and the settings row shows `note`, which must be a string literal.
     void turn_off(const char *note);
+    // The state of the eye model for the DSP page, which any thread can read.
+    struct Info {
+        bool on_dsp = false;
+        std::optional<bool> same_model;   // Empty if no guest answered.
+        std::optional<uint64_t> pair_ns;  // The time of a pair on the processor that runs it now.
+        std::optional<uint64_t> missed;   // The missed pairs in the last full minute, or empty without a guest.
+        uint64_t model_id = 0;            // The eye model of BFR.
+    };
+    Info info() const;
     // Returns one line for the settings page, and any thread can call it.
     // The H2 service gives h2_state, which tells why there is no guest, or is empty.
     std::string state_line(uint64_t now, const std::string &h2_state = {}) const;
@@ -202,6 +215,9 @@ private:
     std::atomic<const char *> note_{nullptr};   // A reason that replaces the usual line, or null.
     bool off_ = false;                          // This is true after turn_off() until the next pair for the DSP.
     std::atomic<int> share_{-1};
+    std::atomic<uint64_t> missed_{0};                  // The missed pairs in the same minute as share_.
+    std::atomic<uint64_t> dsp_ns_{0}, cpu_ns_{0};      // The time of a pair, or 0 if it is not known.
+    std::atomic<int> same_model_{-1};                  // This is 1 or 0 for the last guest, or -1 without a guest.
 };
 
 }

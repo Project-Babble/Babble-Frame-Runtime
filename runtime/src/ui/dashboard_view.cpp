@@ -109,6 +109,17 @@ std::string page_summary(const std::vector<Choice> &choices, ChoicePage page) {
     return out;
 }
 
+// Returns the line of the H2 row, with a text for the states in which the H2 service gives no reason.
+std::string h2_line(const H2Status &h2) {
+    if (!h2.line.empty())
+        return h2.line;
+    switch (h2.state) {
+    case H2Status::State::Running: return "Runs next to the DSP programs of SteamVR.";
+    case H2Status::State::Starting: return "H2 is starting the eye guest.";
+    default: return "H2 does not run.";
+    }
+}
+
 std::string size_label(int w, int h) { return std::to_string(w) + " \u00d7 " + std::to_string(h); }
 
 // Returns the camera settings as the JSON object of the setting.
@@ -297,6 +308,8 @@ void DashboardView::render(Canvas &c, const Status &status, const std::vector<Ch
         render_mouth_page(c, choices, status);
     } else if (page_ == Page::Outputs) {
         render_outputs(c, status);
+    } else if (page_ == Page::Dsp) {
+        render_dsp(c, choices, status);
     } else if (page_ == Page::CameraOptions) {
         render_camera_options(c, status);
     } else if (page_ == Page::CameraResolution) {
@@ -622,7 +635,7 @@ void DashboardView::render_settings(Canvas &c, const std::vector<Choice> &choice
     if (s.mouth_source_selectable)
         mouth += std::string(mouth.empty() ? "" : "  ·  ") + (s.mouth_source == "usb" ? "USB camera" : "Headset");
 
-    size_t rows = (s.outputs.empty() ? 0 : 1) + (eye.empty() ? 0 : 1) + 1;
+    size_t rows = (s.outputs.empty() ? 0 : 1) + (eye.empty() ? 0 : 1) + 1 + s.dsp.h2.installed;
     for (const Choice &ch : choices)
         rows += ch.page == ChoicePage::Settings;
     const RowLayout l = row_layout(c, rows, 130);
@@ -643,6 +656,14 @@ void DashboardView::render_settings(Canvas &c, const std::vector<Choice> &choice
     render_link_row(c, y, l.row_h, Icon::Mouth, "Mouth Tracking", mouth.empty() ? "USB camera" : mouth,
                     Hit::OpenMouth);
     y += l.row_h;
+    if (s.dsp.h2.installed) {   // The DSP row shows where the eye model runs, or else the state of H2.
+        std::string line = h2_line(s.dsp.h2);
+        for (const Choice &ch : choices)
+            if (const auto live = s.choice_hints.find(ch.id); ch.page == ChoicePage::Dsp && live != s.choice_hints.end())
+                line = "Eye model: " + live->second;
+        render_link_row(c, y, l.row_h, Icon::Rate, "DSP", line, Hit::OpenDsp);
+        y += l.row_h;
+    }
     render_choice_rows(c, y, l.row_h, choices, ChoicePage::Settings, s);
 }
 
@@ -773,7 +794,7 @@ Rect DashboardView::render_button(Canvas &c, float right, float y, const std::st
 // Draws an on/off setting row with a switch that a click near the switch changes.
 void DashboardView::render_switch_row(Canvas &c, float y, size_t index, const Choice &ch, float row_h, const Status &s) {
     const float W = float(c.width());
-    const float tx = render_block(c, y, eye_page(ch.page) ? Icon::Eye : Icon::Camera, row_h);
+    const float tx = render_block(c, y, eye_page(ch.page) || ch.page == ChoicePage::Dsp ? Icon::Eye : Icon::Camera, row_h);
     const bool on = ch.value != 0;
     const float d = (124 - row_h) / 2;   // This offset keeps the content of short rows in the centre.
     const Rect sw{W - kMargin - 92, y + 36 - d, 92, 52};
@@ -905,6 +926,92 @@ void DashboardView::render_diagnostics(Canvas &c, const std::vector<Choice> &cho
         medium_.draw(c, x0, y, label, 22, kText);
         regular_.draw(c, x0 + 130, y, fit(regular_, path, 20, W - kMargin - x0 - 130), 20, kMuted);
         y += 38;
+    }
+}
+
+// Draws the switch of the eye model, the state of H2, and the live values of the eye model and of the DSP.
+void DashboardView::render_dsp(Canvas &c, const std::vector<Choice> &choices, const Status &s) {
+    const float W = float(c.width());
+    render_back(c, "DSP");
+    const DspStatus &dsp = s.dsp;
+    const H2Status &h2 = dsp.h2;
+    if (!h2.installed) {
+        regular_.draw(c, kMargin, 200, "H2 is not installed, so the eye model runs on the CPU.", 26, kMuted);
+        return;
+    }
+    // Use shorter rows than Settings so that the two panels fit above the Dashboard button.
+    constexpr float kRow = 104, d = (124 - kRow) / 2;
+    float y = render_choice_rows(c, 160, kRow, choices, ChoicePage::Dsp, s);
+    {
+        using S = H2Status::State;
+        const float tx = render_block(c, y, Icon::Rate, kRow), mid = y + kRow / 2 - 2;
+        const Color color = h2.state == S::Running    ? kGreen
+                            : h2.state == S::Starting ? kAmber
+                            : h2.state == S::Error    ? kRed
+                                                      : kGrey;
+        const std::string tag = h2.state == S::Running    ? "Running"
+                                : h2.state == S::Starting ? "Starting"
+                                : h2.state == S::Error    ? "Error"
+                                                          : "Off";
+        const float left = W - kMargin - 24 - regular_.measure(tag, 24);
+        c.fill_circle(left - 22, mid, 8, color);
+        regular_.draw(c, left, mid + regular_.cap_height(24) / 2, tag, 24, kMuted);
+        medium_.draw(c, tx, y + 48 - d, "H2 Hypervisor", 26, kText);
+        regular_.draw(c, tx, y + 83 - d, fit(regular_, h2_line(h2), 21, left - 30 - tx - 24), 21, kMuted);
+        y += kRow;
+    }
+
+    auto format = [](const char *pattern, auto value) {
+        char buf[64];
+        snprintf(buf, sizeof(buf), pattern, value);
+        return std::string(buf);
+    };
+    using Lines = std::vector<std::pair<const char *, std::string>>;
+    Lines eyes, chip;
+    if (dsp.on_dsp)
+        eyes.emplace_back("Runs On", *dsp.on_dsp ? "DSP" : "CPU");
+    if (dsp.pair_ms)
+        eyes.emplace_back("Time per Image Pair", format("%.1f ms", *dsp.pair_ms));
+    if (dsp.missed)
+        eyes.emplace_back("Missed Pairs", format("%d in the last minute", *dsp.missed));
+    if (dsp.same_model)
+        eyes.emplace_back("Guest Model", *dsp.same_model ? "Same as BFR" : "Not the same as BFR");
+    if (dsp.gaze_hz)
+        eyes.emplace_back("SteamVR Gaze", *dsp.gaze_hz > 0 ? format_hz(*dsp.gaze_hz) : "No data");
+    if (h2.power_w)
+        chip.emplace_back("Power", format("%.2f W", *h2.power_w));
+    if (h2.temperature_c)
+        chip.emplace_back("Temperature", format("%.0f \u00b0C", *h2.temperature_c));
+    if (h2.hmx_mhz)
+        chip.emplace_back("HMX Clock", *h2.hmx_mhz > 0 ? format("%d MHz", *h2.hmx_mhz) : "Off");
+    if (h2.memory_mhz)
+        chip.emplace_back("Memory Clock", format("%d MHz", *h2.memory_mhz));
+    if (h2.errors)
+        chip.emplace_back("H2 Errors", format("%d since the start", *h2.errors));
+    auto panel = [&](float x, const char *title, const Lines &lines) {
+        c.fill_rect({x, y + 4, kEyeGroupW, 236}, kPanel, 6);
+        medium_.draw(c, x + 20, y + 40, title, 26, kText);
+        float row = y + 80;
+        for (const auto &[label, value] : lines) {
+            regular_.draw(c, x + 20, row, label, 22, kText);
+            regular_.draw(c, x + kEyeGroupW - 20 - regular_.measure(value, 20), row, value, 20, kMuted);
+            row += 36;
+        }
+        if (lines.empty())
+            regular_.draw(c, x + 20, row, "No data", 20, kMuted);
+    };
+    panel(kMargin, "Eye Model", eyes);
+    panel(W - kMargin - kEyeGroupW, "Whole DSP", chip);
+
+    std::string versions;
+    for (const auto &[name, id] : {std::pair<const char *, const std::string &>{"H2 ", h2.image},
+                                   {"Guest ", h2.guest},
+                                   {"Eye model ", dsp.model}})
+        if (!id.empty())
+            versions += (versions.empty() ? "" : "  \u00b7  ") + std::string(name) + id;
+    if (!versions.empty()) {   // The versions are to the right of the Dashboard button.
+        medium_.draw(c, 150, y + 306, "Versions", 22, kText);
+        regular_.draw(c, 280, y + 306, fit(regular_, versions, 20, W - kMargin - 280), 20, kMuted);
     }
 }
 
@@ -1312,8 +1419,11 @@ DashboardView::ClickResult DashboardView::click(Point p) {
         case Hit::OpenOutputs:
         case Hit::OpenEye:
         case Hit::OpenMouth:
+        case Hit::OpenDsp:
             restart_armed_until_ns_ = 0;
-            page_ = h.kind == Hit::OpenEye ? Page::Eye : h.kind == Hit::OpenMouth ? Page::Mouth : Page::Outputs;
+            page_ = h.kind == Hit::OpenEye ? Page::Eye : h.kind == Hit::OpenMouth ? Page::Mouth
+                    : h.kind == Hit::OpenDsp ? Page::Dsp
+                                             : Page::Outputs;
             out.redraw = true;
             break;
         case Hit::OutputSetting:

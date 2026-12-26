@@ -24,6 +24,8 @@ public:
     void set_tracking(bool on) override;
     bool set_option(const std::string &key, const nlohmann::json &value) override;
     std::string option_state(const std::string &key) const override;
+    // Returns the state for the DSP page, or nullopt while the eye tracking is off.
+    std::optional<DspRunner::Info> dsp_info() const;
 
 private:
     void process(const StereoFrame &frames) override;
@@ -36,6 +38,7 @@ private:
     // Optional eye kit on the DSP, with the CPU as the fallback.
     std::unique_ptr<DspRunner> dsp_;
     std::atomic<bool> dsp_on_{false};
+    uint64_t dsp_model_id_ = 0;
     const char *dsp_block_ = nullptr;   // This tells why the DSP can never run this eye model, or is null.
     LatencyStat cpu_kit_;
     double widen_gain_ = 0.8;   // Widen is the eye kit Widen head / this gain, if the kit has the head and it is > 0.

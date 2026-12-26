@@ -16,6 +16,7 @@
 #include "core/metrics.h"
 #include "core/paths.h"
 #include "core/threading.h"
+#include "model/babble_eye.h"
 #include "model/executorch_runner.h"
 #include "model/pipeline.h"
 #include "platform/app_launcher.h"
@@ -24,6 +25,7 @@
 #include "platform/camera_arbiter_client.h"
 #endif
 #include "platform/eye_server_client.h"
+#include "platform/h2_status.h"
 #include "platform/steamvr_client.h"
 #include "platform/steamvr_settings.h"
 #include "sink/babble_osc_sink.h"
@@ -288,6 +290,7 @@ std::vector<ui::Choice> dashboard_choices(const json &cfg) {
                  : page == "mouth"       ? ui::ChoicePage::Mouth
                  : page == "cameras"     ? ui::ChoicePage::Cameras
                  : page == "diagnostics" ? ui::ChoicePage::Diagnostics
+                 : page == "dsp"         ? ui::ChoicePage::Dsp
                                          : ui::ChoicePage::Settings;
         c.option_labels = row.value("labels", std::vector<std::string>{});
         try {
@@ -759,6 +762,7 @@ int main(int argc, char **argv) {
     // The dashboard object stays for the whole run because its GPU objects must outlive the SteamVR connection.
     const json dcfg = cfg.value("dashboard", json::object());
     auto dashboard = std::make_unique<ui::Dashboard>();
+    H2Monitor h2;   // This runs only while the dashboard needs it.
     auto set_dashboard = [&](bool on) {
         if (on == dashboard->started())
             return;
@@ -782,8 +786,10 @@ int main(int argc, char **argv) {
                     return true;
                 };
             dashboard->start(steamvr, thread_spec(threads, "ui", "bbl-ui"), o, dashboard_choices(cfg));
+            h2.start(thread_spec(threads, "h2", "bbl-h2"));
         } else {
             dashboard->stop();
+            h2.stop();
         }
         LOG.info("dashboard: debug overlay %s", on ? "on" : "off");
     };
@@ -936,6 +942,8 @@ int main(int argc, char **argv) {
         processed_last[i] = pipelines[i]->processed();
     std::map<std::string, double> source_hz;
     uint64_t rates_at = mono_ns();
+    ui::DspStatus dsp;        // The values of the DSP page without the H2 status.
+    uint64_t gaze_last = 0;   // The number of SteamVR gaze samples at rates_at.
     auto feed_status = [&](const std::string &name) {
         ui::FeedStatus f;
         auto it = std::find_if(sources.begin(), sources.end(), [&](const SourceEntry &e) { return e.name == name; });
@@ -1363,6 +1371,28 @@ int main(int argc, char **argv) {
                     hz[src] = std::max(hz[src], r);
             }
             source_hz = std::move(hz);
+            const uint64_t gaze = eye_server.samples();
+            // Fill the values of the DSP page only while it shows, so that no other page is drawn again for them.
+            dsp = {};
+            if (dashboard->dsp_page_shown()) {
+                if (eye_server.wanted())
+                    dsp.gaze_hz = int(std::lround(double(gaze - gaze_last) * 1e9 / double(now - rates_at)));
+                for (auto &p : pipelines)
+                    if (const auto *eye = dynamic_cast<const BabbleEye *>(p.get()))
+                        if (const auto info = eye->dsp_info()) {
+                            dsp.on_dsp = info->on_dsp;
+                            if (info->pair_ns)
+                                dsp.pair_ms = std::round(double(*info->pair_ns) / 1e5) / 10;
+                            if (info->missed)
+                                dsp.missed = int(*info->missed);
+                            dsp.same_model = info->same_model;
+                            char id[17];
+                            snprintf(id, sizeof(id), "%016llx", (unsigned long long)info->model_id);
+                            if (info->model_id)
+                                dsp.model = std::string(id, 8);
+                        }
+            }
+            gaze_last = gaze;
             rates_at = now;
         }
         for (auto &[id, value] : steamvr_settings.poll(cfg, now))
@@ -1471,6 +1501,9 @@ int main(int argc, char **argv) {
                         if (std::string line = p->option_state(id.substr(prefix.size())); !line.empty())
                             st.choice_hints[id] = std::move(line);
             }
+            h2.show(dashboard->dsp_page_shown());
+            st.dsp = dsp;
+            st.dsp.h2 = h2.status();
             // The Outputs page has a row for each output module, and the front page shows the first one that is on.
             st.pc_address = cfg.value("pc_address", "");
             st.output_error = output_error;
@@ -1669,6 +1702,7 @@ int main(int argc, char **argv) {
         _exit(1);
     }).detach();
     dashboard->stop();
+    h2.stop();
     capture_server.close();
     for (auto &s : sources)
         s.src->set_frame_tap(nullptr);   // The recorder stops with the sinks.

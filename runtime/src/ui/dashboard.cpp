@@ -49,6 +49,7 @@ void Dashboard::stop() {
     if (thread_.joinable())
         thread_.join();
     destroy_overlays();
+    dsp_page_shown_ = false;
     // Keep the GPU objects because a later start() uses them again.
     connection_ = 0;
     pointer_.reset();
@@ -76,7 +77,8 @@ void Dashboard::set_status(const Status &s) {
         s.log_file != status_.log_file || s.choice_hints != status_.choice_hints || s.capture != status_.capture ||
         s.update != status_.update || s.link.native != status_.link.native || s.link.osc != status_.link.osc ||
         s.link.more != status_.link.more || s.outputs != status_.outputs || s.pc_address != status_.pc_address ||
-        s.output_error != status_.output_error || s.notices != status_.notices || s.cameras != status_.cameras)
+        s.output_error != status_.output_error || s.notices != status_.notices || s.cameras != status_.cameras ||
+        s.dsp != status_.dsp)
         dirty_ = true;
     status_ = s;
 }
@@ -460,6 +462,7 @@ void Dashboard::run() {
                 hover_ = view_.hit_at(pointer_);   // The hit areas move if the page changed.
             }
         }
+        dsp_page_shown_ = visible_ && view_.page() == DashboardView::Page::Dsp;
         // Run at about 60 Hz when the tab is open and at 5 Hz when it is closed.
         sleep_ns(visible_ ? 16000000 : 200000000);
     }

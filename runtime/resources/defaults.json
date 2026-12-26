@@ -54,6 +54,10 @@
       "cpus": [0, 1],
       "nice": 5
     },
+    "h2": {
+      "cpus": [0, 1],
+      "nice": 10
+    },
     "face": {
       "cpus": [0, 1],
       "nice": -5
@@ -426,7 +430,7 @@
       },
       {
         "id": "/pipelines/eye/dsp/enabled",
-        "page": "eye_sources",
+        "page": "dsp",
         "label": "Eye Model on the DSP",
         "hint": "Saves battery on a headset with the H2 eye guest. Uses the CPU without it."
       },

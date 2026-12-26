@@ -543,6 +543,33 @@ TEST_CASE("dsp runner: the state line tells where the eyes run") {
     CHECK(s.runner.policy().mode() == Mode::Active);
 }
 
+TEST_CASE("dsp runner: the values for the DSP page follow the processor and the guest") {
+    Sim s;
+    s.run(72, 3000 * kMs);
+    DspRunner::Info i = s.runner.info();
+    CHECK(i.on_dsp);
+    CHECK(i.same_model == true);
+    CHECK_FALSE(i.missed);   // No full minute passed.
+    REQUIRE(i.pair_ns);
+    CHECK(*i.pair_ns > 5 * kMs);   // The guest needs 5 ms.
+    CHECK(*i.pair_ns < 7 * kMs);
+    s.run(72, 130000 * kMs);
+    CHECK(s.runner.info().missed == 0);
+    s.guest->wrong = true;
+    s.run(72, 145000 * kMs);
+    i = s.runner.info();
+    CHECK_FALSE(i.on_dsp);
+    CHECK(i.same_model == false);
+    CHECK_FALSE(i.missed);
+    CHECK(i.pair_ns == s.cpu_ns);
+    s.runner.turn_off("The DSP is turned off.");
+    i = s.runner.info();
+    CHECK_FALSE(i.on_dsp);
+    CHECK_FALSE(i.same_model);
+    CHECK_FALSE(i.pair_ns);
+    CHECK_FALSE(i.missed);
+}
+
 TEST_CASE("dsp runner: a guest for another eye model is never used and the settings row says so") {
     Sim s;
     s.guest->wrong = true;

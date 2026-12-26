@@ -56,7 +56,7 @@ int main(int argc, char **argv) {
          ChoicePage::EyeSources, {"Independent", "Combined"}, {"independent", "combined"}},
         {"/pipelines/eye/dsp/enabled", "Eye Model on the DSP",
          "Saves battery on a headset with the H2 eye guest. Uses the CPU without it.", "", {0, 1}, 1, true,
-         ChoicePage::EyeSources},
+         ChoicePage::Dsp},
         {"/pipelines/eye/combine_widen", "Combine Eye Widen", "Both eyes get the average Widen of the two eyes.", "",
          {0, 1}, 1, true, ChoicePage::EyeModifiers},
         {"/pipelines/eye/combine_dilation", "Combine Pupil Dilation",
@@ -269,6 +269,51 @@ int main(int argc, char **argv) {
             ch.value = 0;
     view.render(c, diag, choices, Point{1100, 222});
     save(c, "diagnostics_off");
+    // Show the DSP page with all values, without the values that need the H2 service, and with problems.
+    {
+        const std::string row = "/pipelines/eye/dsp/enabled";
+        using S = H2Status::State;
+        Status good = tracking;
+        good.choice_hints[row] = "On the DSP for 12 min, with 99% of the pairs in the last minute.";
+        good.dsp.h2 = {true, S::Running, "", 0.24, 58, 192, 367, 0, "d97f993d", "367d8149"};
+        good.dsp.on_dsp = true;
+        good.dsp.pair_ms = 2.6;
+        good.dsp.missed = 3;
+        good.dsp.same_model = true;
+        good.dsp.gaze_hz = 90;
+        good.dsp.model = "0731e72e";
+        Status wrong = good;
+        wrong.choice_hints[row] = tracking.choice_hints.at(row);
+        wrong.dsp.on_dsp = wrong.dsp.same_model = false;
+        wrong.dsp.pair_ms = 1.3;
+        wrong.dsp.missed = std::nullopt;
+        Status today = good;   // This H2 service writes no status.json.
+        today.dsp.h2.hmx_mhz = today.dsp.h2.memory_mhz = today.dsp.h2.errors = std::nullopt;
+        today.dsp.h2.image = today.dsp.h2.guest = "";
+        Status starting_h2 = tracking;
+        starting_h2.choice_hints[row] = "On the CPU. H2 is starting.";
+        starting_h2.dsp.h2 = {true, S::Starting, "H2 is starting.", 0.09, 49, {}, {}, {}, "", ""};
+        starting_h2.dsp.on_dsp = false;
+        Status error = starting_h2;
+        error.dsp.h2.state = S::Error;
+        error.dsp.h2.line = "H2 stopped after an error. Restart the headset to use it again.";
+        error.choice_hints[row] = "On the CPU. " + error.dsp.h2.line;
+        error.dsp.pair_ms = 1.3;
+        error.dsp.gaze_hz = 90;
+        error.dsp.model = "0731e72e";
+        const std::pair<const char *, const Status *> states[] = {
+            {"good", &good}, {"today", &today}, {"wrong_model", &wrong}, {"starting", &starting_h2}, {"error", &error},
+            {"not_installed", &tracking}};
+        for (const auto &[name, st] : states) {
+            view.set_page(DashboardView::Page::Dsp);
+            view.render(c, *st, choices, std::nullopt);
+            save(c, std::string("dsp_") + name);
+            view.set_page(DashboardView::Page::Settings);
+            view.render(c, *st, choices, std::nullopt);
+            save(c, std::string("settings_dsp_") + name);
+        }
+    }
+
     view.set_page(DashboardView::Page::Settings);
     view.render(c, tracking, choices, std::nullopt);
     view.click({1100, 666});

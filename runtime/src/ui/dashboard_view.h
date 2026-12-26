@@ -1,5 +1,6 @@
 #pragma once
 
+#include "platform/h2_status.h"
 #include "platform/steamvr_client.h"
 #include "ui/canvas.h"
 #include "ui/font.h"
@@ -157,6 +158,18 @@ struct UpdateNotice {
     bool operator==(const UpdateNotice &) const = default;
 };
 
+// The H2 hypervisor and the eye model for the DSP page, where an empty value has no line.
+struct DspStatus {
+    H2Status h2{};
+    std::optional<bool> on_dsp{};       // True if the eye model runs on the DSP now.
+    std::optional<double> pair_ms{};    // The time for one pair of eye images.
+    std::optional<int> missed{};        // The pairs that the DSP missed in the last minute.
+    std::optional<bool> same_model{};   // True if the DSP guest has the eye model of BFR.
+    std::optional<int> gaze_hz{};       // The gaze rate of SteamVR, which shows that its own DSP program works.
+    std::string model{};                // The start of the eye model id of BFR.
+    bool operator==(const DspStatus &) const = default;
+};
+
 struct Status {
     bool steamvr = false;
     Worn worn = Worn::Unknown;
@@ -176,6 +189,7 @@ struct Status {
     std::map<std::string, std::string> choice_hints{};
     CaptureRow capture{};
     UpdateNotice update{};
+    DspStatus dsp{};
     const CameraPreview *preview = nullptr;   // The camera preview while the camera options page shows.
     // The data for the Outputs page, where pc_address "" means automatic.
     std::vector<OutputModule> outputs{};
@@ -188,7 +202,7 @@ std::vector<std::string> problems(const Status &s);
 
 // A user setting that shows as a row of choices or as a switch, where id is its JSON pointer in the config.
 // The page that a setting shows on.
-enum class ChoicePage { Settings, Eye, EyeSources, EyeModifiers, Mouth, Cameras, Diagnostics };
+enum class ChoicePage { Settings, Eye, EyeSources, EyeModifiers, Mouth, Cameras, Diagnostics, Dsp };
 
 struct Choice {
     std::string id, label, hint, unit;
@@ -214,7 +228,7 @@ public:
     static constexpr int kWidth = 1200, kHeight = 750, kThumb = 128;
     enum class Page {
         Home, Settings, Cameras, Diagnostics, Outputs, Eye, EyeSources, EyeModifiers, Mouth, CameraOptions,
-        CameraResolution
+        CameraResolution, Dsp
     };
 
     bool load_fonts(const std::filesystem::path &dir);   // Loads NotoSans-Regular.ttf and NotoSans-Medium.ttf.
@@ -266,7 +280,7 @@ private:
             Cog, Back, Option, Toggle, Visualizer, Restart, MouthSource, OpenCameras, Camera, Refresh,
             OpenDiagnostics, Verbose, WriteDiagnostics, CapturePrimary, CaptureRemove, Update, OpenOutputs,
             OutputSetting, EditText, OpenEye, OpenMouth, OpenCameraOptions, OpenResolution, OpenEyeSources,
-            OpenEyeModifiers, ListPage
+            OpenEyeModifiers, ListPage, OpenDsp
         } kind;
         Rect rect;
         size_t choice = 0;   // The choice index for Option, or the feed index for Toggle.
@@ -285,6 +299,7 @@ private:
     void render_camera_options(Canvas &c, const Status &s);
     void render_camera_resolution(Canvas &c, const Status &s);
     void render_diagnostics(Canvas &c, const std::vector<Choice> &choices, const Status &s);
+    void render_dsp(Canvas &c, const std::vector<Choice> &choices, const Status &s);
     void render_outputs(Canvas &c, const Status &s);
     // Draws a text setting as a button with its value, and returns its left edge.
     float render_text_field(Canvas &c, float right, float y, const std::string &id, const std::string &shown);

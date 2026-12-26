@@ -51,6 +51,7 @@ bool BabbleEye::init() {
         pp.max_wait_ns = ms("max_wait_ms", pp.max_wait_ns);
         pp.recover_pairs = d.value("recover_pairs", pp.recover_pairs);
         const uint64_t id = dsp_eye_model_id(model_path("model"), model_path("pupil_model"), kit_->crop_px());
+        dsp_model_id_ = id;
         if (kit_->has_history())
             dsp_block_ = "The DSP cannot run an eye model with a history.";
         else if (kit_->res() != 96 || !kit_->has_squint() || !id)
@@ -219,6 +220,14 @@ std::string BabbleEye::option_state(const std::string &key) const {
     std::ifstream file("/run/babble-h2/state");
     std::getline(file, h2_state);
     return dsp_->state_line(mono_ns(), h2_state);
+}
+
+std::optional<DspRunner::Info> BabbleEye::dsp_info() const {
+    if (!dsp_ || !tracking_on_)
+        return std::nullopt;
+    DspRunner::Info i = dsp_->info();
+    i.model_id = dsp_model_id_;
+    return i;
 }
 
 void BabbleEye::set_tracking(bool on) {

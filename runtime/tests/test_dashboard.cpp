@@ -831,3 +831,66 @@ TEST_CASE("a choice sends whole numbers as integers, so integer-only settings ac
     text.value = 1;
     CHECK(choice_setting(text) == "combined");
 }
+
+TEST_CASE("the DSP page opens from Settings only when H2 is installed, and it has the switch of the eye model") {
+    DashboardView view;
+    REQUIRE(view.load_fonts(kFonts));
+    Canvas c(DashboardView::kWidth, DashboardView::kHeight);
+    Status s{true, Worn::Yes, on(Health::Working, 120), on(Health::Working, 90)};
+    std::vector<Choice> choices = rates();
+    choices.push_back({"/pipelines/eye/dsp/enabled", "Eye Model on the DSP", "", "", {0, 1}, 1, true, ChoicePage::Dsp});
+    const size_t index = choices.size() - 1;
+    // Clicks on each part of the page and returns true if the page opens or if a click changes the switch.
+    auto open = [&] {
+        for (float y = 130; y < 620; y += 10) {
+            view.set_page(DashboardView::Page::Settings);
+            view.render(c, s, choices, std::nullopt);
+            view.click({300, y});
+            if (view.page() == DashboardView::Page::Dsp)
+                return true;
+        }
+        return false;
+    };
+    auto turned_off = [&] {
+        view.render(c, s, choices, std::nullopt);
+        for (float y = 130; y < 620; y += 10)
+            if (auto r = view.click({DashboardView::kWidth - 56.f - 46, y}); r.setting)
+                return r.setting->first == index && r.setting->second == 0;
+        return false;
+    };
+    CHECK_FALSE(open());
+    view.set_page(DashboardView::Page::Dsp);
+    CHECK_FALSE(turned_off());   // The page can still show when somebody removes H2.
+    s.dsp.h2.installed = true;
+    REQUIRE(open());
+    CHECK(turned_off());
+    view.click({60, 70});
+    CHECK(view.page() == DashboardView::Page::Settings);
+}
+
+TEST_CASE("the H2 row of the DSP page shows the state with the colours of the other pages") {
+    DashboardView view;
+    REQUIRE(view.load_fonts(kFonts));
+    Canvas c(DashboardView::kWidth, DashboardView::kHeight);
+    Status s{true, Worn::Yes, on(Health::Working, 120), on(Health::Working, 90)};
+    s.dsp.h2.installed = true;
+    view.set_page(DashboardView::Page::Dsp);
+    auto count = [&](uint32_t rgb) {
+        int n = 0;
+        for (size_t i = 0; i < size_t(c.width()) * c.height(); i++) {
+            const uint8_t *p = c.data() + i * 4;
+            n += (uint32_t(p[0]) << 16 | p[1] << 8 | p[2]) == rgb;
+        }
+        return n;
+    };
+    const std::pair<H2Status::State, uint32_t> colors[] = {{H2Status::State::Running, 0x3fcf73},
+                                                         {H2Status::State::Starting, 0xf2b33d},
+                                                         {H2Status::State::Error, 0xf0544f},
+                                                         {H2Status::State::Off, 0x6b6b6b}};
+    for (const auto &[state, rgb] : colors) {
+        s.dsp.h2.state = state;
+        s.dsp.h2.line = std::string(400, 'x');   // A long reason must not reach the state.
+        view.render(c, s, {}, std::nullopt);
+        CHECK(count(rgb) > 100);
+    }
+}

@@ -47,6 +47,7 @@ add_library(babble_core STATIC
     src/platform/app_launcher.cpp
     src/platform/diagnostics.cpp
     src/platform/eye_server_client.cpp
+    src/platform/h2_status.cpp
     src/platform/steamvr_client.cpp
     src/platform/steamvr_settings.cpp
     src/model/null_model_runner.cpp
@@ -181,6 +182,7 @@ if(BABBLE_TESTS)
         tests/test_app_launcher.cpp
         tests/test_dashboard.cpp
         tests/test_eye_server.cpp
+        tests/test_h2_status.cpp
         tests/test_packager.cpp
         tests/test_plugin_sink.cpp
         tests/test_link_sink.cpp
