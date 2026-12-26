@@ -77,6 +77,7 @@ Uploader::Uploader(const json &cfg, fs::path captures_dir, const json &threads, 
     while (!endpoint_.empty() && endpoint_.back() == '/')
         endpoint_.pop_back();
     package_options_.qp = cfg.value("qp", package_options_.qp);
+    package_options_.min_free_bytes = uint64_t(std::max(0.0, cfg.value("min_free_gb", 5.0)) * 1e9);
 }
 
 Uploader::~Uploader() {
@@ -338,6 +339,8 @@ bool Uploader::upload_one(const fs::path &sdir) {
 
     if (!u.contains("object") || !fs::exists(bin, ec)) {
         stage("encrypting");
+        if (!has_free_space(sdir, fs::file_size(tar, ec) + package_options_.min_free_bytes))
+            return retry("encrypting: not enough free disk space");
         const fs::path pem = sdir / ".upload-key.pem";
         std::ofstream(pem) << public_key_ << (public_key_.ends_with('\n') ? "" : "\n");
         std::string err;

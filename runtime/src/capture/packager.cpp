@@ -71,6 +71,12 @@ double psnr(const uint8_t *a, const uint8_t *b, size_t n) {
     return 10 * std::log10(255.0 * 255.0 / (se / double(n)));
 }
 
+bool has_free_space(const fs::path &dir, uint64_t bytes) {
+    std::error_code ec;
+    const auto s = fs::space(dir, ec);
+    return ec || s.available >= bytes;
+}
+
 PackageResult make_package(const fs::path &sdir, const PackagerOptions &o) {
     PackageResult res;
     auto fail = [&](const std::string &why, bool retry = false) {
@@ -93,6 +99,7 @@ PackageResult make_package(const fs::path &sdir, const PackagerOptions &o) {
 
     std::vector<Job> jobs;
     uint64_t total_frames = 0;
+    double max_bytes = 0;   // The largest size that the packed videos and stills can have.
     const json recorded = session.value("sources", json::object());
     for (const auto &[name, s] : recorded.items()) {
         if (!s.is_object() || s.value("frames", uint64_t(0)) == 0)
@@ -115,10 +122,15 @@ PackageResult make_package(const fs::path &sdir, const PackagerOptions &o) {
             return fail("source " + name + ": " + j.file + " or " + j.stamps + " is missing");
         j.records = sb / 24;
         total_frames += 2 * j.records;   // Each frame is encoded and then decoded again for the check.
+        max_bytes += double(j.w) * j.h * (double(j.records) * o.max_bits_per_pixel / 8 +
+                                          double(j.records) / (o.still_every_s * j.fps) + 1);
         jobs.push_back(j);
     }
     if (jobs.empty())
         return fail("the session recorded no frames");
+    // The packed files and the tar file are on the disk at the same time.
+    if (!has_free_space(sdir, uint64_t(2 * max_bytes) + o.min_free_bytes))
+        return fail("not enough free disk space", true);
 
     uint64_t done_frames = 0;
     auto tick = [&]() {

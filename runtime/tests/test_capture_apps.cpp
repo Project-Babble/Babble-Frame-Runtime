@@ -342,7 +342,7 @@ TEST_CASE("uploader: package, encrypt and PUT a consented session; resume after 
     };
     const json cfg = {{"endpoint", "http://bucket.test:3900/"}, {"bucket", "babbledata"},  {"region", "garage"},
                       {"access_key", "AK"},                       {"secret_key", "S\"K"},     {"qp", 18},
-                      {"public_key", slurp(keys / "pub.pem")}};
+                      {"public_key", slurp(keys / "pub.pem")}, {"min_free_gb", 0}};
     Uploader none({{"endpoint", "http://x"}}, caps, json::object(), [] { return false; });
     CHECK_FALSE(none.available());   // The uploader has no keys.
     CHECK(none.queue("s1").code == "unavailable");
@@ -387,5 +387,22 @@ TEST_CASE("uploader: package, encrypt and PUT a consented session; resume after 
     CHECK(fs::exists(caps / "s1" / "package.tar"));
     CHECK_FALSE(fs::exists(caps / "s1" / ".upload-key.pem"));
     CHECK(up.queue("s1").code == "bad_request");   // The capture is already uploaded.
+    fs::remove_all(caps);
+}
+
+TEST_CASE("uploader: a session waits when the encrypted copy does not fit on the disk") {
+    const fs::path caps = fs::temp_directory_path() / ("babble_upload_disk_" + std::to_string(getpid()));
+    fs::remove_all(caps);
+    write(caps / "s1" / "session.json", R"({"status":"complete","consent":{"version":"t","accepted_ns":1}})");
+    write(caps / "s1" / "package.tar", "t");
+    const json cfg = {{"endpoint", "http://bucket.test"}, {"bucket", "b"}, {"access_key", "a"}, {"secret_key", "s"},
+                      {"public_key", "BEGIN PUBLIC KEY"}, {"min_free_gb", 1e9}};
+    Uploader up(cfg, caps, json::object(), [] { return false; },
+                [](const Uploader::Http &, const Uploader::Progress &) { return Uploader::Response{200, "", ""}; });
+    REQUIRE(up.queue("s1").ok);
+    up.start();
+    CHECK(wait_for([&] { return up.snapshot().last_error.find("not enough free disk space") != std::string::npos; }));
+    CHECK(up.snapshot().pending == 1);   // The uploader tries again later.
+    CHECK_FALSE(fs::exists(caps / "s1" / "package.tar.bin"));
     fs::remove_all(caps);
 }

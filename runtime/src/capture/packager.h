@@ -17,6 +17,7 @@ struct PackagerOptions {
     // These limits on the still PSNR in dB and on the bits per pixel fail the package if the encoder ignored the QP.
     double min_still_psnr = 40.0;
     double max_bits_per_pixel = 0.6;
+    uint64_t min_free_bytes = 0;             // The package must leave this much free space on the disk.
     std::string encoder_device;              // The value "" finds the device automatically.
     std::function<bool()> cancelled;         // Returns true to stop the package for now when a recording starts.
     std::function<void(double)> progress;    // Receives the progress from 0 to 1.
@@ -31,6 +32,9 @@ struct PackageResult {
 };
 
 PackageResult make_package(const std::filesystem::path &session_dir, const PackagerOptions &options);
+
+// Returns true if the disk of dir has this much free space, or if the space is not known.
+bool has_free_space(const std::filesystem::path &dir, uint64_t bytes);
 
 // Returns the PSNR in dB of two 8-bit images of the same size, or 100 if they are identical.
 double psnr(const uint8_t *a, const uint8_t *b, size_t n);

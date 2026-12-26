@@ -90,6 +90,16 @@ TEST_CASE("packager: refuses what it can't package, and a missing encoder is ret
         CHECK(r.error.find("hardware encoder") == 0);
         CHECK_FALSE(fs::exists(dir / "c" / "package.tar"));
     }
+    write(dir / "d" / "eye.mkv", "x");
+    write(dir / "d" / "eye.stamps", std::string(240, '\0'));
+    write(dir / "d" / "session.json", R"({"status":"complete","sources":{"eye":{"file":"eye.mkv","stamps":"eye.stamps",)"
+                                      R"("width":64,"height":32,"nominal_fps":72.0,"frames":10}}})");
+    PackagerOptions full;
+    full.min_free_bytes = uint64_t(1) << 60;   // No disk has this much free space.
+    r = make_package(dir / "d", full);
+    CHECK_FALSE(r.ok);
+    CHECK(r.retry);   // The user can make space.
+    CHECK(r.error == "not enough free disk space");
     CHECK(psnr(reinterpret_cast<const uint8_t *>("abc"), reinterpret_cast<const uint8_t *>("abc"), 3) == 100);
     fs::remove_all(dir);
 }
