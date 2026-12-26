@@ -225,6 +225,8 @@ bool SteamVrGaze::tick_independent(uint64_t now) {
     auto s = deps_.eye_server->latest(uint64_t(stale_ns_));
     if (!s)
         return false;
+    if (s->seq == last_seq_)
+        return true;
     if (s->dominant_eye != dominant_eye_) {
         dominant_eye_ = s->dominant_eye;
         if (dominant_eye_ < 0)
@@ -240,6 +242,7 @@ bool SteamVrGaze::tick_independent(uint64_t now) {
     auto gr = gaze::from_direction(r[0], r[1], r[2], max_deg_, flip_y_, off_, scaling_);
     if (!gl || !gr)
         return false;
+    last_seq_ = s->seq;
     publish((*gl)[0], (*gl)[1], (*gr)[0], (*gr)[1], now);
     samples_.tick();
     return true;
@@ -335,7 +338,11 @@ void SteamVrGaze::run() {
             centre(now);
             centred = true;
         }
-        sleep_ns(period);
+        // The eye service gives at most one record per camera frame, so this wakes less often than a timer.
+        if (used == Using::Independent)
+            deps_.eye_server->wait_new(last_seq_, 100000000);
+        else
+            sleep_ns(period);
     }
 }
 

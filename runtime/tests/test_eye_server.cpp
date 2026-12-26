@@ -1,7 +1,10 @@
 #include <doctest/doctest.h>
 
 #include "core/clock.h"
+#include "model/steamvr_gaze.h"
 #include "platform/eye_server_client.h"
+#include "platform/steamvr_client.h"
+#include "state/expression_state.h"
 
 #include <atomic>
 #include <cerrno>
@@ -275,5 +278,44 @@ TEST_CASE("layout version 4 has no dominant-eye setting and reads the record byt
     auto s = wait_for_sample(svc, c, 1, 3000000000ull);
     REQUIRE(s);
     CHECK(s->dominant_eye == -1);
+    c.stop();
+}
+
+TEST_CASE("the gaze pipeline publishes each eye-service record one time and at once") {
+    FakeService svc(5);
+    EyeServerClient c;
+    c.start(ThreadSpec{"t-eyesrv", {}, 0}, {svc.path}, nullptr);
+    const nlohmann::json threads = nlohmann::json::object();
+    ExpressionState state;
+    StatsRegistry stats;
+    SteamVrClient steamvr;
+    PipelineDeps deps{"gaze", threads, {}, state, stats, {}, {}};
+    deps.steamvr = &steamvr;
+    deps.eye_server = &c;
+    SteamVrGaze gaze(nlohmann::json::object(), deps);
+    REQUIRE(gaze.init());
+    gaze.start();
+    c.want(EyeServerClient::Gaze, true);
+    REQUIRE(wait_for_sample(svc, c, 1, 3000000000ull));
+    sleep_ns(50000000);
+    auto published = [&] { return state.snapshot().signals[state.add_signal("LeftEyeX")].t_ns; };
+    stats.render();
+    uint64_t last = published();
+    int changes = 0;
+    uint64_t slowest = 0;
+    for (int i = 0; i < 20; i++) {
+        const uint64_t t = mono_ns();
+        svc.produce(1);
+        while (published() == last && mono_ns() - t < 45000000)
+            sleep_ns(200000);
+        changes += published() != last;
+        last = published();
+        slowest = std::max(slowest, last > t ? last - t : 0);
+        sleep_ns(50000000);
+    }
+    CHECK(changes == 20);
+    const nlohmann::json s = nlohmann::json::parse(stats.render());
+    CHECK(s["pipe.gaze.samples_per_s"].get<double>() < 25);
+    gaze.stop();
     c.stop();
 }

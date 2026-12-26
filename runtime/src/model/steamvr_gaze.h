@@ -75,12 +75,13 @@ private:
     std::atomic<bool> tracking_{true};   // When this is false, the pipeline centres the gaze one time and stops.
     std::atomic<bool> independent_{true};   // This is true if gaze_source is "independent".
 
-    // Each tick function returns true if it published a valid sample.
+    // Each tick function returns true if it published a valid sample or if the last one is still the newest.
     bool tick_independent(uint64_t now);
     bool tick_combined(uint64_t now);
     void publish(double lx, double ly, double rx, double ry, uint64_t now, bool centre = false);
     void centre(uint64_t now) { publish(0, 0, 0, 0, now, true); }
 
+    uint64_t last_seq_ = 0;   // The number of the last independent sample.
     int dominant_eye_ = -1;   // The "Track Dominant Eye Only" eye of the last independent sample, or -1.
     std::optional<double> ipd_override_;
     uint64_t setup_connection_ = 0;

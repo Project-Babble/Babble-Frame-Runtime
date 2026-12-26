@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -94,6 +95,8 @@ public:
     bool available() const { return available_.load(); }
     // Returns the newest sample if it arrived within max_age_ns.
     std::optional<eye_server::Sample> latest(uint64_t max_age_ns) const;
+    // Waits up to timeout_ns for a sample with another number than `seq`, and does not read it.
+    void wait_new(uint64_t seq, uint64_t timeout_ns) const;
     // Sets a function that the reader thread calls for each sample, so the function must be fast.
     void set_listener(std::function<void(const eye_server::Sample &)> fn);
     // Returns the layout version of the open file, or 0 if no file is open.
@@ -124,6 +127,7 @@ private:
     int dominant_eye_ = -1;   // The last value of the setting that decoded, which only the reader thread uses.
 
     mutable std::mutex mutex_;
+    mutable std::condition_variable new_sample_;
     std::optional<eye_server::Sample> latest_;
     std::mutex listener_mutex_;
     std::function<void(const eye_server::Sample &)> listener_;
