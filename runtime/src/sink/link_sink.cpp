@@ -53,12 +53,13 @@ std::string encode(const Message &m) {
 
 std::optional<Message> decode(const char *data, size_t size) {
     const auto j = nlohmann::json::parse(data, data + size, nullptr, false);
-    if (j.is_discarded() || !j.is_object() || j.value("proto", "") != "bfr-link" || !j.contains("v") ||
-        !j["v"].is_number_integer() || j["v"].get<int>() != 1 || !j.contains("type") || !j["type"].is_string())
+    if (!j.is_object())
         return std::nullopt;
     Message m;
     try {
-        m.type = j["type"].get<std::string>();
+        if (j.value("proto", "") != "bfr-link" || j.value("v", nlohmann::json()) != 1)
+            return std::nullopt;
+        m.type = j.at("type").get<std::string>();
         m.sid = j.value("sid", "");
         m.mid = j.value("mid", "");
         m.name = j.value("name", "");
@@ -76,7 +77,7 @@ std::optional<Message> decode(const char *data, size_t size) {
         if (j.contains("restart"))
             m.restart = j["restart"].get<bool>();
     } catch (const nlohmann::json::exception &) {
-        return std::nullopt;   // A field has the wrong type.
+        return std::nullopt;   // A field is missing or has the wrong type.
     }
     return m;
 }
@@ -565,11 +566,15 @@ void LinkSink::receive(Path *path, int fd, uint64_t now) {
         const ssize_t n = recvfrom(fd, buf, sizeof(buf), 0, reinterpret_cast<sockaddr *>(&from), &len);
         if (n <= 0)
             return;
-        if (auto m = link::decode(buf, size_t(n))) {
-            if (LOG.debug_enabled() && m->type != "beacon")   // The beacons of the headset come back to the listener.
-                LOG.debug("%s: <- %s:%u (%s) %.*s", name_.c_str(), ip_string(from).c_str(), ntohs(from.sin_port),
-                          path ? path->kind.c_str() : "listener", int(n), buf);
-            handle(path, *m, from, now);
+        try {   // Any device on the network can send here, so a bad packet must not end the thread.
+            if (auto m = link::decode(buf, size_t(n))) {
+                if (LOG.debug_enabled() && m->type != "beacon")   // The beacons of the headset come back to the listener.
+                    LOG.debug("%s: <- %s:%u (%s) %.*s", name_.c_str(), ip_string(from).c_str(), ntohs(from.sin_port),
+                              path ? path->kind.c_str() : "listener", int(n), buf);
+                handle(path, *m, from, now);
+            }
+        } catch (const std::exception &e) {
+            LOG.debug("%s: ignoring a packet from %s: %s", name_.c_str(), ip_string(from).c_str(), e.what());
         }
     }
 }

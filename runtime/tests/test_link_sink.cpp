@@ -72,6 +72,7 @@ struct FakeModule {
     uint64_t rx = 0;                      // The number of data datagrams that the module received.
     int data_messages = 0;
     int beacons = 0;
+    sockaddr_in headset{};                // The address that sent the last beacon.
     std::optional<bool> ping_eye, ping_face;   // These are the tracking flags of the last ping.
     std::optional<bool> claims_eye, claims_face, restart;   // The pongs report these claims.
     std::thread thread;
@@ -120,6 +121,7 @@ struct FakeModule {
                 {
                     std::lock_guard lock(mutex);
                     beacons++;
+                    headset = from;
                 }
                 if (!answer_beacons)
                     continue;
@@ -250,11 +252,71 @@ TEST_CASE("link messages round trip and reject strangers") {
     REQUIRE(back);
     CHECK_FALSE(back->rx);
 
-    for (const char *bad : {"", "not json", "/jawOpen", R"({"proto":"other","v":1,"type":"ping"})",
+    for (const char *bad : {"", "not json", "/jawOpen", R"({"proto":"other","v":1,"type":"ping"})", R"({"proto":1})",
+                            R"({"proto":"bfr-link","v":true,"type":"ping"})", R"({"proto":"bfr-link","v":4294967297,"type":"ping"})",
                             R"({"proto":"bfr-link","v":2,"type":"ping"})", R"({"proto":"bfr-link","v":1})",
                             R"({"proto":"bfr-link","v":1,"type":"ping","seq":"x"})",
                             R"({"proto":"bfr-link","v":1,"type":"ping","eye":"yes"})"})
         CHECK_FALSE(link::decode(bad, strlen(bad)));
+}
+
+namespace {
+
+// Packets that a hostile device can send, which the link must drop.
+std::vector<std::string> hostile_packets() {
+    std::vector<std::string> out = {
+        "", "null", "true", "1", "\"bfr-link\"", "[]", "{}", "{", "\xff\xfe", std::string(1, '\0'),
+        "{\"proto\":\"\xff\xfe\",\"v\":1,\"type\":\"query\"}", "{\"proto\":\"bfr-link\",\"v\":1,\"type\":\"\xc3\"}",
+        R"({"proto":"bfr-link","v":4294967297,"type":"query"})", R"({"proto":"bfr-link","v":18446744073709551616,"type":"query"})",
+        R"({"proto":"bfr-link","v":1e999,"type":"query"})", R"({"proto":"bfr-link","v":-1,"type":"query"})",
+        R"({"proto":"bfr-link","v":1,"type":"pong","seq":18446744073709551615,"rx":99999999999999999999999})",
+        std::string(2000, '['), std::string(1000, '[') + std::string(1000, ']'), std::string(4000, 'x')};
+    std::string deep = R"({"proto":)";
+    for (int i = 0; i < 300; i++)
+        deep += R"({"a":)";
+    out.push_back(deep + "1" + std::string(301, '}'));
+    // Each field gets each wrong type.
+    for (const char *key : {"proto", "v", "type", "sid", "mid", "name", "version", "path", "seq", "rx", "busy", "active", "eye",
+                            "face", "restart"})
+        for (const char *value : {"null", "[]", "{}", R"([["bfr-link"]])", R"("text")", "1.5", "true", "-1"}) {
+            json j = {{"proto", "bfr-link"}, {"v", 1}, {"type", "offer"}, {"mid", "m"}};
+            j[key] = json::parse(value);
+            out.push_back(j.dump());
+        }
+    return out;
+}
+
+}
+
+TEST_CASE("link: hostile packets do not stop the link") {
+    FakeModule module;
+    ExpressionState state;
+    StatsRegistry stats;
+    const json threads = json::object();
+    LinkSink sink(fast_config(module.control_port), SinkDeps{"pc", threads, state, stats});
+    sink.set_interface_source(two_paths);
+    REQUIRE(sink.start());
+    REQUIRE(eventually([&] { return sink.active_path() == "dongle"; }));
+    // The address 127.0.0.2 reaches the 0.0.0.0 listener of the link, and the other address is the socket of a path.
+    sockaddr_in listener{}, path{};
+    listener.sin_family = AF_INET;
+    listener.sin_port = htons(module.control_port);
+    inet_pton(AF_INET, "127.0.0.2", &listener.sin_addr);
+    {
+        std::lock_guard lock(module.mutex);
+        path = module.headset;
+    }
+    const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    for (const std::string &p : hostile_packets()) {
+        link::decode(p.data(), p.size());
+        for (const sockaddr_in &to : {listener, path})
+            sendto(fd, p.data(), p.size(), 0, reinterpret_cast<const sockaddr *>(&to), sizeof(to));
+    }
+    close(fd);
+    CHECK(eventually([&] { return sink.active_path() == "dongle"; }));
+    const int before = module.beacon_count();
+    CHECK(eventually([&] { return module.beacon_count() > before; }));   // The link thread still runs.
+    sink.stop();
 }
 
 TEST_CASE("link: finds the module, streams, fails over and back, and searches when it's gone") {
