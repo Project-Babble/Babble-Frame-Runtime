@@ -52,16 +52,18 @@ void on_fatal(int sig) {
 }
 
 void on_terminate() {
+    char name[16] = "?";
+    pthread_getname_np(pthread_self(), name, sizeof(name));
     if (auto e = std::current_exception()) {
         try {
             std::rethrow_exception(e);
         } catch (const std::exception &ex) {
-            LOG.error("terminate: uncaught %s: %s", typeid(ex).name(), ex.what());
+            LOG.error("terminate: uncaught %s in thread %s: %s", typeid(ex).name(), name, ex.what());
         } catch (...) {
-            LOG.error("terminate: uncaught non-standard exception");
+            LOG.error("terminate: uncaught non-standard exception in thread %s", name);
         }
     } else {
-        LOG.error("terminate called without an exception");
+        LOG.error("terminate called without an exception in thread %s", name);
     }
     std::abort();   // The on_fatal handler writes the backtrace for SIGABRT.
 }

@@ -10,6 +10,7 @@
 #include <fstream>
 #include <functional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 #include <csignal>
@@ -178,5 +179,14 @@ TEST_CASE("a stack overflow in a worker thread writes a crash report") {
     const std::string text = crash_log_of_thread([] { fill_stack(1); }, &status);
     CHECK(WIFSIGNALED(status));
     CHECK(text.find("FATAL: signal 11 (SIGSEGV) in thread t-worker") != std::string::npos);
+    CHECK(text.find("end of backtrace") != std::string::npos);
+}
+
+TEST_CASE("an exception in a worker thread writes its text and the thread name, and ends the process") {
+    int status = 0;
+    const std::string text = crash_log_of_thread([] { throw std::runtime_error("no such key"); }, &status);
+    CHECK(WIFSIGNALED(status));
+    CHECK(WTERMSIG(status) == SIGABRT);
+    CHECK(text.find("in thread t-worker: no such key") != std::string::npos);
     CHECK(text.find("end of backtrace") != std::string::npos);
 }
