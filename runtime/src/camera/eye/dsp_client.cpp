@@ -137,6 +137,11 @@ size_t DspClient::drain() {
     }
 }
 
+bool DspClient::alive() const {
+    char c;
+    return sock_ >= 0 && recv(sock_, &c, 1, MSG_PEEK | MSG_DONTWAIT) != 0;
+}
+
 bool DspClient::validate(const uint8_t *ctrl, size_t ctrl_size, const Layout &l, std::string *why) {
     auto fail = [&](const char *fmt, uint32_t a, uint32_t b = 0) {
         if (why) {

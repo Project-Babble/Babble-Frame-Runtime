@@ -295,23 +295,16 @@ bool each_group_full(const std::vector<uint8_t> &group) {
     return true;
 }
 
-bool check_known_ring(const DmaArena &arena, size_t left, size_t right, size_t pitch, ScanClock &clock,
-                      std::string *why, Ring *out) {
+bool check_stamps(const DmaArena &arena, const std::vector<size_t> &off, ScanClock &clock, std::string *why) {
     constexpr uint64_t kAheadNs = 50000000ull, kRecentNs = 1000000000ull;
     constexpr double kWaitS = 0.5;   // Two frames take 133 ms at 15 fps, the lowest camera rate.
     auto no = [&](const char *reason) {
         *why = reason;
         return false;
     };
-    std::vector<size_t> off;
-    for (size_t first : {left, right})
-        for (size_t k = 0; k < kSlotsPerCamera; k++)
-            off.push_back(first + k * pitch + kHeaderBytes);
-    for (size_t o : off)
-        if (o + kFrameBytes > arena.size())
-            return no("outside the buffer");
-
     std::array<uint64_t, 2 * kSlotsPerCamera> seen{};
+    if (off.size() != seen.size())
+        return no("not 4 + 4 slots");
     uint64_t newest[2] = {0, 0};
     int frames[2] = {-1, -1};   // The first look is not a new frame.
     const double t0 = clock.now();
@@ -344,6 +337,24 @@ bool check_known_ring(const DmaArena &arena, size_t left, size_t right, size_t p
             }
         }
     }
+    return true;
+}
+
+bool check_known_ring(const DmaArena &arena, size_t left, size_t right, size_t pitch, ScanClock &clock,
+                      std::string *why, Ring *out) {
+    auto no = [&](const char *reason) {
+        *why = reason;
+        return false;
+    };
+    std::vector<size_t> off;
+    for (size_t first : {left, right})
+        for (size_t k = 0; k < kSlotsPerCamera; k++)
+            off.push_back(first + k * pitch + kHeaderBytes);
+    for (size_t o : off)
+        if (o + kFrameBytes > arena.size())
+            return no("outside the buffer");
+    if (!check_stamps(arena, off, clock, why))
+        return false;
     for (size_t o : off)
         if (!padding_is_clean(arena, o))
             return no("pixels in the row padding");

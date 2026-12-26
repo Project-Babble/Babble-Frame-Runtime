@@ -247,3 +247,44 @@ TEST_CASE("eye source: the rate divisor skips pairs, and a tap still gets all of
     CHECK(tap.torn == 0);
     r.src->shutdown();
 }
+
+TEST_CASE("eye source: the frames come back soon after the cameras stopped") {
+    const std::string name = service_name();
+    EyeServiceSim sim(name);
+    REQUIRE(sim.start());
+    Reader r(name);
+    REQUIRE(r.run_pairs(10, 5));
+    sim.running[0] = sim.running[1] = false;
+    r.run(2.5, [] { return false; });
+    CHECK_FALSE(r.src->streaming());
+    sim.running[0] = sim.running[1] = true;
+    CHECK(r.run_pairs(10, 0.8));
+    CHECK(r.src->streaming());
+}
+
+TEST_CASE("eye source: a failed search is a fault, and the frames still start at once") {
+    const std::string name = service_name();
+    EyeServiceSim sim(name);
+    sim.running[0] = sim.running[1] = false;
+    REQUIRE(sim.start());
+    Reader r(name, {{"search_timeout_s", 0}});
+    REQUIRE(r.run(4, [&] { return r.src->activity() == SourceActivity::Fault; }));
+    CHECK(std::string(r.src->state_name()) == "Backoff");
+    r.run(0.05, [] { return false; });
+    CHECK(r.src->last_error() == "eye frame ring not found (no_candidates)");
+    sim.running[0] = sim.running[1] = true;
+    CHECK(r.run_pairs(10, 1));
+    CHECK(r.src->last_error().empty());
+}
+
+TEST_CASE("eye source: connects again when the service starts again") {
+    const std::string name = service_name();
+    auto sim = std::make_unique<EyeServiceSim>(name);
+    REQUIRE(sim->start());
+    Reader r(name, {{"reopen_backoff_ms", {{"min", 200}, {"max", 400}}}});
+    REQUIRE(r.run_pairs(10, 5));
+    sim = std::make_unique<EyeServiceSim>(name);
+    r.run(0.1, [] { return false; });
+    REQUIRE(sim->start());
+    CHECK(r.run_pairs(10, 4));
+}

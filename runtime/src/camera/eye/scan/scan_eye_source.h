@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -49,16 +50,19 @@ public:
     const std::string &last_error() const override { return last_error_; }
 
 private:
-    enum class Phase { Connecting, Searching, Streaming };   // What the thread does in State::Running.
+    enum class Phase { Connecting, Searching, Waiting, Streaming };   // What the thread does in State::Running.
 
     struct Crop {
         uint32_t y = 0, x = 0, h = 0, w = 0;
     };
 
     void start();
+    uint64_t next_backoff() const;
     void stop(const char *why);
     void run();
     bool connect();
+    void fail(const std::string &why);
+    std::string thread_error();
     bool search(eyescan::Ring *ring);
     bool known_place(eyescan::ScanClock &clock, eyescan::Ring *ring, std::string *why);
     void stream(const eyescan::Ring &ring);
@@ -91,7 +95,11 @@ private:
     std::atomic<bool> stop_{false};
     std::atomic<bool> failed_{false};
     std::atomic<bool> got_pair_{false};   // The thread gave a pair since the last tick.
-    std::string thread_error_;
+    std::atomic<bool> waited_{false};     // The thread already waited before it failed, so start it again at once.
+    std::mutex error_mutex_;
+    std::string thread_error_;            // Lock error_mutex_ before you use it.
+    uint64_t search_wait_ns_ = 0;         // The time between two searches, which the thread uses while it runs.
+    eyescan::Ring last_ring_;             // The last ring that gave a pair, which stays after a stop.
     int64_t raw_to_mono_ns_ = 0;   // CLOCK_MONOTONIC minus CLOCK_MONOTONIC_RAW.
 
     State state_ = State::Disabled;

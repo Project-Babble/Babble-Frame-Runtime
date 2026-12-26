@@ -77,6 +77,9 @@ std::vector<uint8_t> groups_for(const std::vector<size_t> &off, size_t pitch, co
                                 bool *both, std::string *reason);
 bool each_group_full(const std::vector<uint8_t> &group);
 
+// True when the camera timestamps in the headers of 4 + 4 slots are recent and advance, for each camera.
+bool check_stamps(const DmaArena &arena, const std::vector<size_t> &off, ScanClock &clock, std::string *why);
+
 // Takes the ring with its first slot headers at `left` and `right` if the camera timestamps prove it, also when dark.
 bool check_known_ring(const DmaArena &arena, size_t left, size_t right, size_t pitch, ScanClock &clock,
                       std::string *why, Ring *out);

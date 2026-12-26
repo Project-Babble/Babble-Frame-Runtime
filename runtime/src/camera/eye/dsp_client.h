@@ -40,6 +40,8 @@ public:
     bool connected() const { return ctrl_ != nullptr; }
     // Reads and discards all messages from the service because unread messages fill the socket and cause errors.
     size_t drain();
+    // False when the service closed the connection, for example because it stopped.
+    bool alive() const;
 
     // Finds the first candidate base with valid control words, and does not write to the memory.
     std::optional<Layout> probe(std::span<const uint32_t> candidates, std::string *why);
