@@ -857,12 +857,18 @@ int main(int argc, char **argv) {
             else
                 LOG.error("settings: saving %s failed: %s", id.c_str(), err.c_str());
         }
-        if (dashboard->started() && (value.is_number() || value.is_boolean()))
-            dashboard->set_choice(id, value.is_boolean() ? double(value.get<bool>()) : value.get<double>());
-        else if (dashboard->started() && value.is_string())
-            dashboard->set_choice_text(id, value.get<std::string>());
         if (origin != Origin::SteamVr)
             steamvr_settings.push(id, value);
+    };
+    // Shows the value that the runtime uses on the Babble tab, which also takes back a choice that it rejected.
+    auto show_setting = [&](const std::string &id) {
+        if (!dashboard->started() || !id.starts_with("/") || !cfg.contains(json::json_pointer(id)))
+            return;
+        const json &now = cfg[json::json_pointer(id)];
+        if (now.is_number() || now.is_boolean())
+            dashboard->set_choice(id, now.is_boolean() ? double(now.get<bool>()) : now.get<double>());
+        else if (now.is_string())
+            dashboard->set_choice_text(id, now.get<std::string>());
     };
     // Log a malformed id or a value of the wrong type, and do not stop the runtime.
     auto apply_setting = [&](const std::string &id, const json &value, Origin origin) {
@@ -871,6 +877,7 @@ int main(int argc, char **argv) {
         } catch (const json::exception &e) {
             LOG.warn("settings: ignoring %s = %s: %s", id.c_str(), value.dump().c_str(), e.what());
         }
+        show_setting(id);
     };
 
     // The tracking rate of a source is the number of frames per second that its pipelines processed.
