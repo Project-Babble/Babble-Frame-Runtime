@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "core/metrics.h"
+#include "frame/frame_pool.h"
 #include "sink/babble_osc_sink.h"
 #include "sink/osc.h"
 #include "sink/sink.h"
@@ -12,6 +13,8 @@
 
 #include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <thread>
 
 using namespace babble;
@@ -34,6 +37,39 @@ TEST_CASE("the sink registry builds known types and rejects unknown ones") {
     CHECK(dumper->wants_frames());
 
     CHECK_FALSE(make_sink(json{{"type", "osc_not_yet"}}, SinkDeps{"x", threads, state, stats}));
+}
+
+TEST_CASE("the debug sink dumps a frame with only one view") {
+    json threads = json::object();
+    ExpressionState state;
+    StatsRegistry stats;
+    const auto dir = std::filesystem::temp_directory_path() / ("babble_dump_" + std::to_string(getpid()));
+    std::filesystem::remove_all(dir);
+    auto sink = make_sink(json{{"type", "debug"}, {"dump_dir", dir.string()}, {"dump_count", 1}},
+                          SinkDeps{"debug", threads, state, stats});
+    REQUIRE(sink);
+    REQUIRE(sink->start());
+    auto pool = FramePool::create_owned(1, 12 * 2);
+    auto f = pool->acquire();
+    REQUIRE(f);
+    memcpy(const_cast<uint8_t *>(f->data), "abcd........efgh........", 24);
+    f->origin = FrameOrigin::Face;
+    f->width = 4;
+    f->height = 2;
+    f->stride = 12;
+    f->size = 24;
+    StereoFrame sf;
+    sf.left = std::move(f);   // A USB mouth camera has no right view.
+    sink->offer_frames("mouth", sf);
+    std::string text;
+    for (int i = 0; i < 200 && !text.ends_with("abcdefgh"); i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::ifstream in(dir / "mouth_000.pgm", std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    CHECK(text.find("\n4 2\n255\nabcdefgh") != std::string::npos);
+    sink->stop();
+    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("ExpressionState wakes waiting outputs on update") {

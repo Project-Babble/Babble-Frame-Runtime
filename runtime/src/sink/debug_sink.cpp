@@ -65,14 +65,23 @@ void DebugSink::offer_frames(const std::string &source, const StereoFrame &sf) {
 }
 
 void DebugSink::write_pgm(const std::string &source, Channel &ch, const StereoFrame &sf) {
-    // Put the left view and the right view side by side with the same height.
-    const Frame &l = *sf.left, &r = *sf.right;
-    uint32_t h = std::min(l.height, r.height), w = l.width + r.width;
+    // Put the left view and the right view side by side with the same height, or write only the view that is there.
+    uint32_t h = UINT32_MAX, w = 0;
+    for (const FramePtr *f : {&sf.left, &sf.right})
+        if (*f) {
+            h = std::min(h, (*f)->height);
+            w += (*f)->width;
+        }
+    if (w == 0)
+        return;
     std::vector<uint8_t> img(size_t(w) * h);
-    for (uint32_t y = 0; y < h; y++) {
-        memcpy(&img[size_t(y) * w], l.data + size_t(y) * l.stride, l.width);
-        memcpy(&img[size_t(y) * w + l.width], r.data + size_t(y) * r.stride, r.width);
-    }
+    size_t at = 0;
+    for (const FramePtr *f : {&sf.left, &sf.right})
+        if (*f) {
+            for (uint32_t y = 0; y < h; y++)
+                memcpy(&img[size_t(y) * w + at], (*f)->data + size_t(y) * (*f)->stride, (*f)->width);
+            at += (*f)->width;
+        }
     char file[128];
     snprintf(file, sizeof(file), "%s_%03d.pgm", source.c_str(), ch.written);
     auto path = dump_dir_ / file;
