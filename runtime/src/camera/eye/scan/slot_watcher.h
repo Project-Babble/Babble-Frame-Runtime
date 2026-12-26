@@ -66,6 +66,8 @@ public:
         headers_.resize(off.size() * kHeaderBytes);
         look_.resize(headers_.size());
         arena.copy_each(off_, kHeaderBytes, headers_.data());
+        samples_.assign(off.size() * kSampleBytes, 0);
+        again_.resize(kSampleBytes);
     }
 
     // Reads all headers and returns true if one changed.
@@ -77,6 +79,7 @@ public:
             if (memcmp(&look_[k * kHeaderBytes], &headers_[k * kHeaderBytes], kHeaderBytes) == 0)
                 continue;
             slots_[k].have_fp = slots_[k].copied = false;
+            slots_[k].header_ns = now_ns;
             if (!slots_[k].changed_ns)
                 slots_[k].changed_ns = now_ns;
         }
@@ -96,6 +99,7 @@ public:
 
     uint64_t stamp(size_t k) const { return header_stamp(&headers_[k * kHeaderBytes]); }
     uint64_t changed_ns(size_t k) const { return slots_[k].changed_ns; }
+    uint64_t header_ns(size_t k) const { return slots_[k].header_ns; }
 
     // The first call for a changed slot takes its fingerprint, and a later call is true when the frame can be copied.
     bool ready(const DmaArena &arena, size_t k, uint64_t now_ns, uint64_t quiet_ns) {
@@ -110,18 +114,40 @@ public:
     bool confirm(const DmaArena &arena, size_t k, uint64_t now_ns) {
         const uint64_t before = slots_[k].fp;
         take_fingerprint(arena, k, now_ns);
-        std::array<uint8_t, kHeaderBytes> header;
-        arena.copy(off_[k], header.data(), kHeaderBytes);
-        if (slots_[k].fp != before || memcmp(header.data(), &headers_[k * kHeaderBytes], kHeaderBytes) != 0)
+        if (slots_[k].fp != before || !same_header(arena, k))
             return false;
         done(k);
         slots_[k].copied = true;
+        slots_[k].sampled = false;
         return true;
     }
 
+    // Keeps a few cache lines of a slot that the index word shows as complete, just before the copy.
+    void sample(const DmaArena &arena, size_t k) { read_sample(arena, k, &samples_[k * kSampleBytes]); }
+
+    // True when the slot still has the header and the lines of sample(), so it did not change during the copy.
+    bool confirm_sample(const DmaArena &arena, size_t k) {
+        if (!same_sample(arena, k) || !same_header(arena, k))
+            return false;
+        done(k);
+        slots_[k].copied = slots_[k].sampled = true;
+        return true;
+    }
+
+    // True when the header in memory is still the one of the last look().
+    bool same_header(const DmaArena &arena, size_t k) const {
+        std::array<uint8_t, kHeaderBytes> header;
+        arena.copy(off_[k], header.data(), kHeaderBytes);
+        return memcmp(header.data(), &headers_[k * kHeaderBytes], kHeaderBytes) == 0;
+    }
+
     // True when the pixels of a confirmed slot changed later under the same header, so its copy was not complete.
-    bool changed_later(const DmaArena &arena, size_t k) const {
-        return slots_[k].copied && arena.fingerprint(off_[k] + kHeaderBytes, kFrameBytes) != slots_[k].fp;
+    bool changed_later(const DmaArena &arena, size_t k) {
+        if (!slots_[k].copied)
+            return false;
+        const bool same = slots_[k].sampled ? same_sample(arena, k)
+                                            : arena.fingerprint(off_[k] + kHeaderBytes, kFrameBytes) == slots_[k].fp;
+        return !same && same_header(arena, k);   // With another header it is a new frame.
     }
 
     void done(size_t k) {
@@ -130,10 +156,14 @@ public:
     }
 
 private:
+    static constexpr size_t kSampleLines = 64, kLine = 64, kSampleBytes = kSampleLines * kLine;
+
     struct Slot {
         uint64_t changed_ns = 0;   // When the header change was seen, or 0 without a new frame.
+        uint64_t header_ns = 0;    // When the last header change was seen, also when an unread frame was replaced.
         bool have_fp = false;
-        bool copied = false;       // confirm() was true for the current header, so fp belongs to it.
+        bool copied = false;       // The copy was confirmed for the current header.
+        bool sampled = false;      // The copy was confirmed with the sample and not with fp.
         uint64_t fp = 0, fp_ns = 0;
     };
 
@@ -143,8 +173,24 @@ private:
         slots_[k].have_fp = true;
     }
 
+    // Reads whole cache lines from the first row to the last row, because one byte of a line costs the same.
+    void read_sample(const DmaArena &arena, size_t k, uint8_t *out) const {
+        std::array<size_t, kSampleLines> at;
+        for (size_t i = 0; i < kSampleLines; i++) {
+            const size_t row = i * (kHeight - 1) / (kSampleLines - 1), line = i * 5 % (kWidth / kLine);
+            at[i] = (off_[k] + kHeaderBytes + row * kStride + line * kLine + kLine - 1) & ~(kLine - 1);
+        }
+        arena.copy_each(at, kLine, out);
+    }
+
+    bool same_sample(const DmaArena &arena, size_t k) {
+        read_sample(arena, k, again_.data());
+        return memcmp(again_.data(), &samples_[k * kSampleBytes], kSampleBytes) == 0;
+    }
+
     std::vector<size_t> off_;        // The start of each slot header.
     std::vector<uint8_t> headers_, look_;
+    std::vector<uint8_t> samples_, again_;   // The sampled lines of each slot, and room for one more read.
     std::vector<Slot> slots_;
     std::vector<size_t> order_;
 };

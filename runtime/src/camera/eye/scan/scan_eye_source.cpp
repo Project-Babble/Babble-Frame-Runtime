@@ -23,7 +23,7 @@ constexpr uint32_t kMaxDivisor = 3;
 constexpr uint64_t kLostNs = 2000000000ull;   // No slot changed for this long: the frames stopped.
 constexpr uint64_t kIndexWaitNs = 4000000ull;  // A frame that the index word does not reach in this time is taken.
 constexpr int kIndexMisses = 3;                // After this many such frames in a row, the index word is not used.
-constexpr uint32_t kRecheckFrames = 16;        // With the index word, one of this many frames is checked again later.
+constexpr uint32_t kProveFrames = 32;          // After this many good frames in a row, the index word alone shows a complete frame.
 constexpr uint64_t kMaxQuietNs = 3000000ull;   // The longest time that a frame must stay the same without the index.
 constexpr uint64_t kQuietDecayNs = 60000000000ull;   // That time becomes half after this time without a torn frame.
 
@@ -243,6 +243,14 @@ bool ScanEyeSource::index_reached(const SlotWatcher &watcher, size_t k) const {
     return i < kSlotsPerCamera && watcher.stamp(side * kSlotsPerCamera + i) >= watcher.stamp(k);
 }
 
+// True when the writer is not about to use slot k again, which it does after the slot before k.
+bool ScanEyeSource::slot_is_safe(size_t k) const {
+    const size_t side = k / kSlotsPerCamera;
+    invalidate(client_.ctrl() + layout_->ctrl_base + (side ? layout_->idx_r : layout_->idx_l), 4);
+    const uint32_t i = client_.read_index(*layout_, side != 0);
+    return i < kSlotsPerCamera && (i + 1) % kSlotsPerCamera != k % kSlotsPerCamera;
+}
+
 // Copies the crop of the frame at `off`, or returns null when no frame buffer is free.
 std::shared_ptr<Frame> ScanEyeSource::copy_frame(int side, size_t off) {
     auto frame = pool_->acquire();
@@ -393,7 +401,7 @@ void ScanEyeSource::stream(const Ring &ring) {
     uint64_t quiet_ns = 0;          // A frame must stay the same for this time and at least one poll.
     uint64_t quiet_since = 0;       // When quiet_ns changed.
     int last_slot[2] = {-1, -1};    // The last slot that was taken.
-    uint32_t taken[2] = {0, 0};
+    uint32_t proven[2] = {0, 0};    // The good frames in a row since the index word was wrong for this camera.
     std::shared_ptr<Frame> pend[2];   // The newest frame of each side, or null when no one wants its pixels.
     uint64_t pend_arrival[2] = {0, 0}, copy_ns[2] = {0, 0};
     uint64_t last_stamp[2] = {0, 0};
@@ -433,18 +441,23 @@ void ScanEyeSource::stream(const Ring &ring) {
 
     // Looks again at the last frame of a camera: pixels that changed later show that it was taken too early.
     auto recheck = [&](int g) {
-        if (last_slot[g] < 0 || (use_index && taken[g] % kRecheckFrames))
+        if (last_slot[g] < 0)
             return;
-        if (watcher.changed_later(arena_, size_t(last_slot[g]))) {
+        const size_t last = size_t(std::exchange(last_slot[g], -1));
+        if (watcher.changed_later(arena_, last)) {
+            if (use_index && !slot_is_safe(last))   // After a stall the writer can be in this slot again.
+                return;
             torn_frames_.add();
             if (use_index)
                 LOG.warn("eye: the index word moved before a frame was complete, so it is not used");
             use_index = false;
             quiet_ns = std::min(std::max(quiet_ns * 2, poll_ns), kMaxQuietNs);
             quiet_since = mono_ns();
+            proven[g] = 0;
             LOG.info("eye: a frame changed after it was read; waiting %llu us now", (unsigned long long)(quiet_ns / 1000));
+        } else if (use_index && proven[g] < kProveFrames) {
+            proven[g]++;
         }
-        last_slot[g] = -1;
     };
 
     phase_ = Phase::Streaming;
@@ -471,7 +484,7 @@ void ScanEyeSource::stream(const Ring &ring) {
         bool wait[2] = {false, false};   // An older frame of this camera is not complete yet.
         for (size_t k : watcher.changed()) {
             const int g = ring.group[k];
-            if (wait[g])
+            if (wait[g] || (wait[!g] && pairer.have(g)))   // A newer frame would replace the one that waits for its partner.
                 continue;
             const uint64_t t = watcher.stamp(k);
             const StampCheck::Result check = check_stamp(k);
@@ -493,25 +506,37 @@ void ScanEyeSource::stream(const Ring &ring) {
             std::shared_ptr<Frame> frame;
             if (pair_count % divisor_.load(std::memory_order_relaxed) == 0 || (tap && tap->tap_wanted())) {
                 const bool late = use_index && !index_reached(watcher, k);
-                if (late && now - watcher.changed_ns(k) < kIndexWaitNs) {
+                if (late && now - watcher.header_ns(k) < kIndexWaitNs) {
                     wait[g] = true;
                     continue;
                 }
-                if (!watcher.ready(arena_, k, now, quiet_ns)) {
+                bool sure = use_index && !late && proven[g] >= kProveFrames && slot_is_safe(k);
+                if (sure) {
+                    recheck(g);
+                    sure = use_index;   // The last frame can show that the index word is wrong.
+                }
+                if (sure && !watcher.same_header(arena_, k)) {   // The writer completed the header after the last look.
+                    wait[g] = true;
+                    continue;
+                }
+                if (!sure && !watcher.ready(arena_, k, now, quiet_ns)) {
                     wait[g] = true;
                     recheck(g);
                     continue;
                 }
                 const uint64_t t0 = mono_ns();
+                if (sure)
+                    watcher.sample(arena_, k);
                 frame = copy_frame(g, ring.off[k]);
                 copy_ns[g] = mono_ns() - t0;
-                if (!watcher.confirm(arena_, k, now)) {
+                if (!(sure ? slot_is_safe(k) && watcher.confirm_sample(arena_, k) : watcher.confirm(arena_, k, now))) {
                     torn_copies_.add();
+                    if (watcher.same_header(arena_, k))   // The pixels changed after the index word showed the frame.
+                        proven[g] = 0;
                     wait[g] = true;
                     continue;
                 }
                 last_slot[g] = int(k);
-                taken[g]++;
                 index_misses = late ? index_misses + 1 : 0;
                 if (index_misses == kIndexMisses) {
                     LOG.warn("eye: the index word does not follow the frames, so it is not used");
@@ -583,8 +608,12 @@ void ScanEyeSource::stream(const Ring &ring) {
             if (forward) {
                 processed_.tick();
                 out_.put(std::move(sf));
+                wait[0] = true;   // After a stall more pairs can wait, and the output holds only one.
+                break;
             }
         }
+        if (wait[0] && watcher.changed().empty())
+            wait[0] = false;
         if (now - last_change > kLostNs || now - last_pair > no_pairs_ns) {
             LOG.info("eye: %s; looking for them again",
                      now - last_change > kLostNs ? "the frames stopped" : "no frame pairs");

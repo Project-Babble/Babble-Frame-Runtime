@@ -70,6 +70,7 @@ private:
     void update_clock_offset();
     void read_rate_word();
     bool index_reached(const eyescan::SlotWatcher &watcher, size_t k) const;
+    bool slot_is_safe(size_t k) const;
     std::shared_ptr<Frame> copy_frame(int side, size_t off);
 
     nlohmann::json cfg_;

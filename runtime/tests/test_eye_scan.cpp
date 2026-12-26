@@ -448,6 +448,56 @@ TEST_CASE("eye scan: the slot watcher accepts a frame only when it is stable") {
     CHECK(w.changed() == std::vector<size_t>{0});
 }
 
+TEST_CASE("eye scan: the sampled lines show a change during and after the copy") {
+    std::vector<uint8_t> buf(4u << 20, 0);
+    const std::vector<size_t> off = {0x1000 + kHeaderBytes, 0x100000 + kHeaderBytes};
+    DmaArena arena(buf.data(), buf.size());
+    SlotWatcher w;
+    w.reset(arena, off);
+    auto frame = [&](size_t k, uint64_t t) {
+        memcpy(&buf[off[k] - kHeaderBytes], &t, 8);
+        memset(&buf[off[k]], int(t), kFrameBytes);
+        REQUIRE(w.look(arena, t * 1000));
+    };
+    frame(0, 1);
+    frame(1, 2);
+    w.sample(arena, 0);
+    w.sample(arena, 1);
+    CHECK(w.confirm_sample(arena, 0));
+    CHECK(w.confirm_sample(arena, 1));
+    CHECK(w.changed().empty());
+    CHECK_FALSE(w.changed_later(arena, 0));
+    // Any 13 rows and the last row have a sampled line.
+    for (size_t row : {size_t(0), size_t(100), size_t(200), kHeight - 13, kHeight - 1}) {
+        CAPTURE(row);
+        uint8_t *p = &buf[off[0] + row * kStride];
+        const size_t bytes = std::min<size_t>(13, kHeight - row) * kStride;
+        memset(p, 9, bytes);
+        CHECK(w.changed_later(arena, 0));
+        CHECK_FALSE(w.changed_later(arena, 1));
+        memset(p, 1, bytes);
+        CHECK_FALSE(w.changed_later(arena, 0));
+    }
+    // A new frame that look() did not see yet is not a late change.
+    const uint64_t next = 5;
+    memcpy(&buf[off[0] - kHeaderBytes], &next, 8);
+    memset(&buf[off[0]], 5, kFrameBytes);
+    CHECK_FALSE(w.changed_later(arena, 0));
+    CHECK(w.look(arena, 5000));
+    CHECK(w.header_ns(0) == 5000);
+
+    // The pixels or the header change during the copy.
+    w.sample(arena, 0);
+    memset(&buf[off[0] + 200 * kStride], 6, 13 * kStride);
+    CHECK_FALSE(w.confirm_sample(arena, 0));
+    CHECK(w.same_header(arena, 0));
+    w.sample(arena, 0);
+    buf[off[0] - 1] ^= 1;
+    CHECK_FALSE(w.confirm_sample(arena, 0));
+    CHECK_FALSE(w.same_header(arena, 0));
+    CHECK(w.changed() == std::vector<size_t>{0});
+}
+
 TEST_CASE("eye scan: only a frame that was read can show a late change") {
     std::vector<uint8_t> buf(4u << 20, 0);
     const std::vector<size_t> off = {0x1000 + kHeaderBytes};

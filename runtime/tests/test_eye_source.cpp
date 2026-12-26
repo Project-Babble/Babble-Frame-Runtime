@@ -183,6 +183,23 @@ TEST_CASE("eye source: an index word that is wrong does not stop the frames") {
     }
 }
 
+TEST_CASE("eye source: an index word that becomes wrong later is found with the first torn frame") {
+    const std::string name = service_name();
+    EyeServiceSim sim(name);
+    REQUIRE(sim.start());
+    Reader r(name);
+    REQUIRE(r.run_pairs(60, 5));
+    CHECK(r.torn == 0);
+    CHECK(r.stat()["eye.torn_frames"] == 0);
+    sim.pause_us = 1500;
+    sim.index = EyeServiceSim::Index::BeforeFrame;
+    REQUIRE(r.run(10, [&] { return r.stat()["eye.torn_frames"] > 0; }));
+    REQUIRE(r.run_pairs(40, 5));
+    const size_t torn = r.torn;
+    REQUIRE(r.run_pairs(40, 5));
+    CHECK(r.torn <= torn + 1);
+}
+
 TEST_CASE("eye source: one bad timestamp costs one frame") {
     const std::string name = service_name();
     EyeServiceSim sim(name);
