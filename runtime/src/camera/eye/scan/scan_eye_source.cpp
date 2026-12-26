@@ -111,7 +111,7 @@ SourceActivity ScanEyeSource::activity() const {
     switch (state_) {
     case State::Disabled: return SourceActivity::Off;
     case State::Connecting: return SourceActivity::Starting;
-    case State::Streaming: return searching_ ? SourceActivity::Starting : SourceActivity::Streaming;
+    case State::Running: return phase_ == Phase::Streaming ? SourceActivity::Streaming : SourceActivity::Starting;
     case State::Backoff: return SourceActivity::Fault;
     case State::Unavailable: return SourceActivity::Fault;
     case State::Paused: return tracking_ ? SourceActivity::Paused : SourceActivity::Off;
@@ -123,7 +123,13 @@ const char *ScanEyeSource::state_name() const {
     switch (state_) {
     case State::Disabled: return "Disabled";
     case State::Connecting: return "Connecting";
-    case State::Streaming: return searching_ ? "Searching" : "Streaming";
+    case State::Running:
+        switch (phase_) {
+        case Phase::Connecting: return "Connecting";
+        case Phase::Searching: return "Searching";
+        case Phase::Streaming: return "Streaming";
+        }
+        return "?";
     case State::Backoff: return "Backoff";
     case State::Unavailable: return "Unavailable";
     case State::Paused: return "Paused";
@@ -131,22 +137,30 @@ const char *ScanEyeSource::state_name() const {
     return "?";
 }
 
-bool ScanEyeSource::start() {
-    // Read-only: both mappings are PROT_READ, and nothing is written to the control block.
-    if (!client_.connect(cfg_.value("dsp_request", 0u), cfg_.value("service", std::string(DspClient::kServiceName)))) {
-        last_error_ = "cannot connect to dsp_service";
-        return false;
-    }
-    arena_ = DmaArena(client_.data(), DspClient::kRegionBytes);
-    // The control block is used only to show the rate word next to the measured camera rate.
-    layout_ = client_.probe(candidates_, nullptr);
+void ScanEyeSource::start() {
     size_t bytes = 0;
     for (const Crop &c : crop_)
         bytes = std::max(bytes, size_t(c.w) * c.h);
     pool_ = FramePool::create_owned(12, bytes);
     stop_ = false;
     failed_ = false;
+    got_pair_ = false;
+    phase_ = Phase::Connecting;
+    thread_error_.clear();
     thread_ = start_thread(thread_spec_, [this] { run(); });
+}
+
+// Runs in the eye thread, because a service that does not answer must not stop the main thread.
+bool ScanEyeSource::connect() {
+    // Read-only: both mappings are PROT_READ, and nothing is written to the control block.
+    if (!client_.connect(cfg_.value("dsp_request", 0u), cfg_.value("service", std::string(DspClient::kServiceName)),
+                         &stop_)) {
+        thread_error_ = "cannot connect to dsp_service";
+        return false;
+    }
+    arena_ = DmaArena(client_.data(), DspClient::kRegionBytes);
+    // The control block is used only to show the rate word next to the measured camera rate.
+    layout_ = client_.probe(candidates_, nullptr);
     return true;
 }
 
@@ -154,7 +168,6 @@ void ScanEyeSource::stop(const char *why) {
     stop_ = true;
     if (thread_.joinable())
         thread_.join();
-    searching_ = false;
     client_.disconnect();
     arena_ = DmaArena();
     layout_.reset();
@@ -238,7 +251,7 @@ bool ScanEyeSource::known_place(ScanClock &clock, Ring *ring, std::string *why) 
 }
 
 bool ScanEyeSource::search(Ring *ring) {
-    searching_ = true;
+    phase_ = Phase::Searching;
     searches_.add();
     RealClock clock(stop_);
     const uint64_t timeout_ns = uint64_t(cfg_.value("search_timeout_s", 15)) * 1000000000ull;
@@ -255,7 +268,6 @@ bool ScanEyeSource::search(Ring *ring) {
             return false;
         }
         LOG.info("eye: ring found: %zu slots at 0x%zx; %s", ring->off.size(), ring->off[0], ring->reason.c_str());
-        searching_ = false;
         return true;
     };
     if (known())
@@ -279,7 +291,6 @@ bool ScanEyeSource::search(Ring *ring) {
                 shifts += (shifts.empty() ? "" : ",") + std::to_string(s);
             LOG.info("eye: ring found: %zu slots at 0x%zx, spacing %zu, shifts [%s]; %s", ring->off.size(),
                      ring->off[0], ring->pitch, shifts.c_str(), ring->reason.c_str());
-            searching_ = false;
             return true;
         }
         const std::string why = found ? "one_eye" : look.stopped_at;
@@ -292,7 +303,6 @@ bool ScanEyeSource::search(Ring *ring) {
             break;
         }
     }
-    searching_ = false;
     return false;
 }
 
@@ -307,6 +317,7 @@ void ScanEyeSource::stream(const Ring &ring) {
     const uint64_t poll_ns = uint64_t(cfg_.value("poll_interval_us", 2500)) * 1000ull;
     const uint64_t no_pairs_ns = uint64_t(cfg_.value("no_frames_timeout_ms", 2000)) * 1000000ull;
 
+    phase_ = Phase::Streaming;
     SlotWatcher watcher;
     watcher.reset(arena_, ring.off);
     std::vector<uint8_t> tmp(copy_len_), pend[2] = {std::vector<uint8_t>(copy_len_), std::vector<uint8_t>(copy_len_)};
@@ -387,6 +398,7 @@ void ScanEyeSource::stream(const Ring &ring) {
                 continue;
             last_pair = now;
             frames_.tick();
+            got_pair_ = true;
             IFrameTap *tap = tap_.load(std::memory_order_relaxed);
             const bool want_tap = tap && tap->tap_wanted();
             const bool forward = pair_count++ % divisor_.load(std::memory_order_relaxed) == 0;
@@ -431,7 +443,7 @@ void ScanEyeSource::stream(const Ring &ring) {
 
 void ScanEyeSource::run() {
     Ring ring;
-    if (!search(&ring)) {
+    if (!connect() || !search(&ring)) {
         if (!stop_) {
             if (thread_error_.empty())
                 thread_error_ = "eye frame ring not found";
@@ -460,12 +472,14 @@ void ScanEyeSource::tick(uint64_t now) {
     case State::Disabled:
     case State::Unavailable:
         return;
-    case State::Streaming:
+    case State::Running:
         if (hold) {
             stop(why);
             state_ = State::Paused;
             return;
         }
+        if (got_pair_.exchange(false))
+            backoff_ns_ = 0;
         if (failed_) {
             last_error_ = thread_error_;
             stop(last_error_.c_str());
@@ -473,6 +487,7 @@ void ScanEyeSource::tick(uint64_t now) {
             backoff_ns_ = backoff_ns_ ? std::min(backoff_ns_ * 2, backoff_max_ns_) : backoff_min_ns_;
             retry_at_ns_ = now + backoff_ns_;
             state_ = State::Backoff;
+            LOG.info("eye: retrying in %llus", (unsigned long long)(backoff_ns_ / 1000000000ull));
         }
         return;
     case State::Connecting:
@@ -483,23 +498,16 @@ void ScanEyeSource::tick(uint64_t now) {
         }
         if (now < retry_at_ns_)
             return;
-        if (start()) {
-            state_ = State::Streaming;
-            backoff_ns_ = 0;
-            last_error_.clear();
-            LOG.info("eye: reader started (read-only)");
-        } else {
-            backoff_ns_ = backoff_ns_ ? std::min(backoff_ns_ * 2, backoff_max_ns_) : backoff_min_ns_;
-            retry_at_ns_ = now + backoff_ns_;
-            state_ = State::Backoff;
-            LOG.warn("eye: %s; retrying in %llus", last_error_.c_str(), (unsigned long long)(backoff_ns_ / 1000000000ull));
-        }
+        start();
+        state_ = State::Running;
+        last_error_.clear();
+        LOG.info("eye: reader started (read-only)");
         return;
     }
 }
 
 void ScanEyeSource::shutdown() {
-    if (state_ == State::Streaming) {
+    if (state_ == State::Running) {
         stop("shutdown");
         state_ = State::Connecting;
     }

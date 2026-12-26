@@ -28,7 +28,7 @@ namespace babble {
 
 class ScanEyeSource : public ITrackingSource {
 public:
-    enum class State { Disabled, Connecting, Streaming, Backoff, Unavailable, Paused };
+    enum class State { Disabled, Connecting, Running, Backoff, Unavailable, Paused };
 
     ScanEyeSource(const nlohmann::json &cfg, SourceDeps deps);
     ~ScanEyeSource() override;
@@ -43,19 +43,22 @@ public:
     double camera_fps() const override { return camera_fps_.load(std::memory_order_relaxed); }
     bool tracking() const override { return tracking_; }
 
-    bool streaming() const override { return state_ == State::Streaming; }
+    bool streaming() const override { return state_ == State::Running; }
     SourceActivity activity() const override;
     const char *state_name() const override;
     const std::string &last_error() const override { return last_error_; }
 
 private:
+    enum class Phase { Connecting, Searching, Streaming };   // What the thread does in State::Running.
+
     struct Crop {
         uint32_t y = 0, x = 0, h = 0, w = 0;
     };
 
-    bool start();
+    void start();
     void stop(const char *why);
     void run();
+    bool connect();
     bool search(eyescan::Ring *ring);
     bool known_place(eyescan::ScanClock &clock, eyescan::Ring *ring, std::string *why);
     void stream(const eyescan::Ring &ring);
@@ -84,10 +87,11 @@ private:
     std::atomic<uint32_t> divisor_{1};
     std::atomic<IFrameTap *> tap_{nullptr};
     std::atomic<float> camera_fps_{0};
-    std::atomic<bool> searching_{false};
+    std::atomic<Phase> phase_{Phase::Connecting};
     std::thread thread_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> failed_{false};
+    std::atomic<bool> got_pair_{false};   // The thread gave a pair since the last tick.
     std::string thread_error_;
     int64_t raw_to_mono_ns_ = 0;   // CLOCK_MONOTONIC minus CLOCK_MONOTONIC_RAW.
 

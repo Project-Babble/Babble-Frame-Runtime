@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -33,7 +34,8 @@ public:
     ~DspClient();
 
     // Use a `request` type of 0 to get the shared memory without messages and without a change to the streaming state.
-    bool connect(uint32_t request, std::string_view name = kServiceName);
+    // Waits up to 2 s for a service that does not answer, or until `stop` is true.
+    bool connect(uint32_t request, std::string_view name = kServiceName, const std::atomic<bool> *stop = nullptr);
     void disconnect();
     bool connected() const { return ctrl_ != nullptr; }
     // Reads and discards all messages from the service because unread messages fill the socket and cause errors.

@@ -107,3 +107,28 @@ TEST_CASE("eye source: refuses a crop that is not in the picture") {
         CHECK(r.src->last_error() == "eye crop left is outside the frame");
     }
 }
+
+TEST_CASE("eye source: a service that does not answer does not block the main thread") {
+    const std::string name = service_name();
+    const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    sockaddr_un a{};
+    a.sun_family = AF_UNIX;
+    memcpy(a.sun_path + 1, name.data(), name.size());
+    const socklen_t len = socklen_t(offsetof(sockaddr_un, sun_path) + 1 + name.size());
+    REQUIRE(bind(fd, reinterpret_cast<sockaddr *>(&a), len) == 0);
+    REQUIRE(listen(fd, 0) == 0);
+    {
+        // The second reader finds a full queue.
+        Reader r[2] = {Reader(name), Reader(name)};
+        const uint64_t t0 = mono_ns();
+        for (Reader &x : r) {
+            x.src->tick(mono_ns());
+            CHECK(x.src->activity() == SourceActivity::Starting);
+        }
+        sleep_ns(100000000);
+        for (Reader &x : r)
+            x.src->shutdown();
+        CHECK(mono_ns() - t0 < 600000000);
+    }
+    ::close(fd);
+}

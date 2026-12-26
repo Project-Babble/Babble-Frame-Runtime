@@ -1,11 +1,13 @@
 #include "camera/eye/dsp_client.h"
 
+#include "core/clock.h"
 #include "core/log.h"
 
 #include <cerrno>
 #include <cmath>
 #include <cstring>
 
+#include <poll.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -19,6 +21,8 @@ namespace babble {
 
 namespace {
 
+constexpr uint64_t kConnectNs = 2000000000ull, kConnectStepNs = 20000000ull;
+
 uint32_t read_u32(const uint8_t *base, uint32_t off) {
     return __atomic_load_n(reinterpret_cast<const uint32_t *>(base + off), __ATOMIC_ACQUIRE);
 }
@@ -27,10 +31,12 @@ uint32_t read_u32(const uint8_t *base, uint32_t off) {
 
 DspClient::~DspClient() { disconnect(); }
 
-bool DspClient::connect(uint32_t request, std::string_view name) {
+bool DspClient::connect(uint32_t request, std::string_view name, const std::atomic<bool> *stop) {
     disconnect();
     const int prot = PROT_READ;
-    sock_ = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    const uint64_t deadline = mono_ns() + kConnectNs;
+    auto waiting = [&] { return mono_ns() < deadline && !(stop && *stop); };
+    sock_ = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (sock_ < 0) {
         LOG.warn("dsp: socket failed: %s", strerror(errno));
         return false;
@@ -40,15 +46,20 @@ bool DspClient::connect(uint32_t request, std::string_view name) {
     name = name.substr(0, sizeof(addr.sun_path) - 1);
     memcpy(addr.sun_path + 1, name.data(), name.size());   // An abstract socket name starts with a NUL byte.
     socklen_t len = socklen_t(offsetof(sockaddr_un, sun_path) + 1 + name.size());
-    if (::connect(sock_, reinterpret_cast<sockaddr *>(&addr), len) != 0) {
+    int rc;
+    // EAGAIN means that the queue of the service is full, and poll() cannot wait for that.
+    while ((rc = ::connect(sock_, reinterpret_cast<sockaddr *>(&addr), len)) != 0 && errno == EAGAIN && waiting())
+        sleep_ns(kConnectStepNs);
+    if (rc != 0) {
         LOG.warn("dsp: connect to dsp_service failed: %s", strerror(errno));
         disconnect();
         return false;
     }
 
     // The service sends the shared-memory fds first and then waits for the request type.
-    timeval tv{2, 0};
-    setsockopt(sock_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    pollfd pfd{sock_, POLLIN, 0};
+    while (poll(&pfd, 1, int(kConnectStepNs / 1000000)) == 0 && waiting()) {
+    }
     char payload[256];
     alignas(cmsghdr) char cbuf[CMSG_SPACE(sizeof(int) * 4)];
     iovec iov{payload, sizeof(payload)};
