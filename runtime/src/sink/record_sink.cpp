@@ -169,6 +169,7 @@ RecordSink::~RecordSink() { stop(); }
 bool RecordSink::start() {
     if (thread_.joinable())
         return true;
+    close_interrupted_sessions();
     stop_thread_ = false;
     thread_ = start_thread(thread_spec_, [this] { run(); });
     LOG.info("%s: recording to %s (%s)", name_.c_str(), dir_.c_str(),
@@ -183,6 +184,24 @@ void RecordSink::stop() {
     stop_thread_ = true;
     cv_.notify_all();
     thread_.join();
+}
+
+void RecordSink::close_interrupted_sessions() {
+    std::error_code ec;
+    for (const auto &e : fs::directory_iterator(dir_, ec)) {
+        const fs::path path = e.path() / "session.json";
+        std::ifstream f(path);
+        json m = f ? json::parse(f, nullptr, false) : json();
+        if (!m.is_object() || m.value("status", json()) != "recording")
+            continue;
+        m["status"] = "failed";
+        m["error"] = "interrupted";
+        if (write_json_file(path, m))
+            LOG.warn("%s: session %s was interrupted; it is now marked as failed", name_.c_str(),
+                     e.path().filename().c_str());
+        else
+            LOG.error("%s: cannot write %s", name_.c_str(), path.c_str());
+    }
 }
 
 bool RecordSink::available() const { return !encoder_.empty() && Process::find_in_path(encoder_[0]).has_value(); }

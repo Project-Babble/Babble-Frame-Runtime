@@ -297,3 +297,25 @@ TEST_CASE("record: shutting down mid-session finishes it") {
     CHECK(m["stop_reason"] == "the runtime stopped");
     CHECK_FALSE(m.contains("error"));
 }
+
+TEST_CASE("record: a session that a crash cut is failed at the next start") {
+    Fixture fx;
+    const std::map<std::string, std::string> before = {
+        {"cut", R"({"status":"recording","routine":"eye","meta":{"a":1}})"}, {"done", R"({"status":"complete"})"},
+        {"odd", R"({"status":1})"}, {"broken", "{"}, {"list", "[]"}};
+    for (const auto &[id, text] : before) {
+        fs::create_directories(fx.dir / id);
+        std::ofstream(fx.dir / id / "session.json") << text;
+    }
+    fs::create_directories(fx.dir / "empty");
+    auto rec = fx.make();
+    REQUIRE(rec->start());
+    const json m = json::parse(slurp(fx.dir / "cut" / "session.json"));
+    CHECK(m["status"] == "failed");
+    CHECK(m["error"] == "interrupted");
+    CHECK(m["meta"]["a"] == 1);
+    for (const char *id : {"done", "odd", "broken", "list"})
+        CHECK(slurp(fx.dir / id / "session.json") == before.at(id));
+    CHECK_FALSE(fs::exists(fx.dir / "empty" / "session.json"));
+    rec->stop();
+}

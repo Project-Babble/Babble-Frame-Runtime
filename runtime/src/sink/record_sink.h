@@ -106,6 +106,7 @@ private:
     bool open_encoder(Channel &ch);
     void finish_session(int encoder_wait_ms);
     void write_manifest(const std::string &status, const std::string &error, const std::string &stop_reason);
+    void close_interrupted_sessions();   // Marks the sessions that a crash cut as failed.
     bool low_disk() const;
 
     std::string name_;
