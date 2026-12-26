@@ -88,6 +88,47 @@ TEST_CASE("camera stream JPEGs decode back to the image") {
     CHECK_FALSE(camera_stream::encode_jpeg(empty, 80, &jpg));
 }
 
+TEST_CASE("the camera stream forgets viewers that left and reports a port in use") {
+    json threads = json::object();
+    ExpressionState state;
+    StatsRegistry stats;
+    int taken = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    REQUIRE(bind(taken, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0);
+    REQUIRE(listen(taken, 1) == 0);
+    socklen_t len = sizeof(addr);
+    REQUIRE(getsockname(taken, reinterpret_cast<sockaddr *>(&addr), &len) == 0);
+
+    CameraStreamSink cam(json{{"type", "camera_stream"}, {"port", ntohs(addr.sin_port)}, {"fps", 100}},
+                         SinkDeps{"camera_stream", threads, state, stats});
+    REQUIRE(cam.start());
+    CHECK_FALSE(cam.set_option("active", true));   // Another program has the port.
+    CHECK_FALSE(cam.active());
+    close(taken);
+    REQUIRE(cam.set_option("active", true));
+
+    auto wait_clients = [&](int n) {
+        for (int i = 0; i < 200 && cam.clients() != n; i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return cam.clients() == n;
+    };
+    // No camera runs, so the sink sends nothing and must notice the closed sockets in another way.
+    for (int round = 0; round < 3; round++) {
+        int fds[4];
+        for (int &fd : fds) {
+            fd = socket(AF_INET, SOCK_STREAM, 0);
+            REQUIRE(connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0);
+        }
+        CHECK(wait_clients(4));
+        for (int fd : fds)
+            close(fd);
+        CHECK(wait_clients(0));
+    }
+    cam.stop();
+}
+
 TEST_CASE("the camera stream serves frames to a TCP client only while active") {
     json threads = json::object();
     ExpressionState state;

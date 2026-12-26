@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -81,8 +82,11 @@ private:
     int listen_fd_ = -1;
     std::thread server_;
     std::atomic<bool> stop_server_{false};
-    std::mutex clients_mutex_;
-    std::vector<std::thread> client_threads_;
+    struct Client {
+        std::thread thread;
+        std::atomic<bool> done{false};
+    };
+    std::list<Client> client_threads_;   // Only the server thread uses this.
     std::atomic<int> clients_{0};
 
     std::mutex images_mutex_;

@@ -240,13 +240,13 @@ bool CameraStreamSink::set_option(const std::string &key, const nlohmann::json &
         return false;
     const bool on = value.get<bool>();
     active_ = on;
-    if (started_) {
-        if (on)
-            start_server();
-        else
-            stop_server();
-    }
-    return true;
+    if (!started_)
+        return true;
+    if (!on)
+        stop_server();
+    else if (!start_server())
+        active_ = false;   // The switch must not show On without a server.
+    return active_ == on;
 }
 
 void CameraStreamSink::offer_frames(const std::string &, const StereoFrame &frames) {
@@ -319,6 +319,12 @@ void CameraStreamSink::stop_server() {
 
 void CameraStreamSink::serve() {
     while (!stop_server_) {
+        std::erase_if(client_threads_, [](Client &c) {   // Join the threads of the clients that left.
+            if (!c.done)
+                return false;
+            c.thread.join();
+            return true;
+        });
         pollfd p{listen_fd_, POLLIN, 0};
         if (poll(&p, 1, 200) <= 0)
             continue;
@@ -336,14 +342,15 @@ void CameraStreamSink::serve() {
             continue;
         }
         clients_++;
-        std::lock_guard lock(clients_mutex_);
+        Client &c = client_threads_.emplace_back();
         // Use the sink cores so that the JPEG encoder never runs on a tracking core.
-        client_threads_.push_back(start_thread(thread_spec_, [this, fd, peer] { client_loop(fd, peer); }));
+        c.thread = start_thread(thread_spec_, [this, fd, peer, &c] {
+            client_loop(fd, peer);
+            c.done = true;
+        });
     }
-    std::lock_guard lock(clients_mutex_);
-    for (auto &t : client_threads_)
-        if (t.joinable())
-            t.join();
+    for (Client &c : client_threads_)
+        c.thread.join();
     client_threads_.clear();
 }
 
@@ -386,6 +393,8 @@ void CameraStreamSink::client_loop(int fd, std::string peer) {
                 break;
             sent_.tick();
             packets++;
+        } else if (pollfd p{fd, POLLRDHUP, 0}; poll(&p, 1, 0) > 0) {
+            break;   // The client left while there was nothing to send.
         }
         std::this_thread::sleep_until(next);
         next = std::max(next + period, std::chrono::steady_clock::now());
