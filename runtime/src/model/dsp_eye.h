@@ -183,8 +183,8 @@ public:
         std::optional<uint64_t> missed;   // The missed pairs in the last full minute, or empty without a guest.
         uint64_t model_id = 0;            // The eye model of BFR.
     };
-    // The eye cameras do not run if the last pair is older than this.
-    static constexpr uint64_t kIdleNs = 2000000000ull;
+    // The eye cameras do not run if the last pair is older than this, which is also when the eye values become neutral.
+    static constexpr uint64_t kIdleNs = 1000000000ull;
     // The caller gives the time of the last pair on any processor, or 0 if there was none.
     Info info(uint64_t now, uint64_t last_pair_ns) const;
     // Returns one line for the settings page, and any thread can call it.

@@ -572,13 +572,14 @@ TEST_CASE("dsp runner: the values for the DSP page follow the processor and the 
     CHECK_FALSE(i.missed);
 }
 
-TEST_CASE("dsp runner: without new pairs for 2 s the state and the values are not shown") {
+TEST_CASE("dsp runner: without new pairs for 1 s the state and the values are not shown") {
     Sim s;
     s.run(72, 130000 * kMs);
     const uint64_t last = s.now;
-    CHECK(s.runner.info(last + 1900 * kMs, last).pairs);
-    CHECK(s.runner.info(last + 1900 * kMs, last).missed == 0);
-    CHECK(s.runner.state_line(last + 1900 * kMs, last).starts_with("On the DSP for 2 min"));
+    CHECK(s.runner.info(last + 900 * kMs, last).pairs);
+    CHECK(s.runner.info(last + 900 * kMs, last).missed == 0);
+    CHECK(s.runner.state_line(last + 900 * kMs, last).starts_with("On the DSP for 2 min"));
+    CHECK(s.runner.state_line(last + 1100 * kMs, last) == "The eye cameras are not running.");
     const uint64_t later = last + 600000 * kMs;
     CHECK(s.runner.state_line(later, last) == "The eye cameras are not running.");
     CHECK(s.runner.state_line(later, last, true) == "The eye cameras are not running.");

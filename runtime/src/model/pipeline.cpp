@@ -15,7 +15,6 @@
 
 namespace {
 const babble::log::Logger LOG("pipeline");
-constexpr uint64_t kNoFramesNs = 1000000000ull;   // Longer than the slowest camera and a short hiccup.
 }
 
 namespace babble {

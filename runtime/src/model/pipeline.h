@@ -67,6 +67,8 @@ std::unique_ptr<IPipeline> make_pipeline(const nlohmann::json &cfg, PipelineDeps
 // One pinned thread waits for the newest frame, gives it to the frame taps and calls process().
 class PipelineBase : public IPipeline {
 public:
+    static constexpr uint64_t kNoFramesNs = 1000000000ull;   // Longer than the slowest camera and a short hiccup.
+
     ~PipelineBase() override;
     void start() override;
     void stop() override;
