@@ -44,6 +44,9 @@ double OneEuro::step(size_t i, double x, double dt_s) {
 
 void OneEuro::apply(float *x, size_t n, double dt_s) {
     n = std::min(n, x_prev_.size());
+    for (size_t i = 0; i < n; i++)
+        if (!std::isfinite(x[i]))
+            x[i] = float(x_prev_[i]);
     if (!init_ || dt_s <= 0.0) {
         std::copy(x, x + n, x_prev_.begin());
         init_ = true;
@@ -56,6 +59,8 @@ void OneEuro::apply(float *x, size_t n, double dt_s) {
 double OneEuro::apply(double x, double dt_s) {
     if (x_prev_.empty())
         return x;
+    if (!std::isfinite(x))
+        x = x_prev_[0];
     if (!init_ || dt_s <= 0.0) {
         x_prev_[0] = x;
         init_ = true;

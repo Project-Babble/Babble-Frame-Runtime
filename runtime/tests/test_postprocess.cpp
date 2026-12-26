@@ -131,6 +131,28 @@ TEST_CASE("one_euro_params: settings, true for the defaults, false for none") {
     CHECK(one_euro_params(json::object(), d) == d);
 }
 
+TEST_CASE("a NaN or infinite sample does not stay in the One Euro filter") {
+    for (float bad : {NAN, INFINITY, -INFINITY}) {
+        OneEuro many(2), one;
+        std::vector<float> x{0.5f, 0.25f};
+        many.apply(x, 0.0);
+        one.apply(0.5, 0.0);
+        x = {bad, 0.25f};
+        many.apply(x, 1.0 / 60);
+        CHECK(x[0] == 0.5f);
+        CHECK(x[1] == 0.25f);
+        CHECK(one.apply(double(bad), 1.0 / 60) == 0.5);
+        x = {0.5f, 0.25f};
+        many.apply(x, 1.0 / 60);
+        CHECK(x[0] == 0.5f);
+        CHECK(one.apply(0.5, 1.0 / 60) == 0.5);
+        // The first sample can also be bad.
+        OneEuro first;
+        CHECK(std::isfinite(first.apply(double(bad), 0.0)));
+        CHECK(std::isfinite(first.apply(0.5, 1.0 / 60)));
+    }
+}
+
 TEST_CASE("the eye openness filter steadies the rest and still shows a blink") {
     // Test the lid default with jitter at neutral (1.0 +- 0.03) and a 150 ms blink at 90 Hz.
     OneEuro f(1, eye::kLidOneEuro);

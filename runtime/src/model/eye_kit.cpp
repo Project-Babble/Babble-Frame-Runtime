@@ -61,6 +61,10 @@ bool run_float(ExecuTorchRunner &m, const std::vector<const float *> &x, float *
         return false;
     if (os.dtype == DType::F16)
         from_half(half_out.data(), y, os.elements());
+    if (!std::all_of(y, y + os.elements(), [](float v) { return std::isfinite(v); })) {
+        LOG.warn("a model output is not finite, so the frame is dropped");
+        return false;
+    }
     return true;
 }
 
