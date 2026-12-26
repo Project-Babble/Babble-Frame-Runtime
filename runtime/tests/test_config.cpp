@@ -312,6 +312,14 @@ TEST_CASE("the loader resets a value of the wrong type in config.json") {
     fs::remove_all(dir);
 }
 
+TEST_CASE("changed_settings lists each value that a reload must apply or report") {
+    const json from = {{"a", {{"x", 1}, {"y", json::array({1, 2})}, {"gone", true}}}, {"s/1", "t"}, {"same", {{"k", 30}}}};
+    const json to = {{"a", {{"x", 2}, {"y", json::array({1, 3})}}}, {"s/1", "u"}, {"same", {{"k", 30.0}}}, {"new", {{"k", 1}}}};
+    const auto got = changed_settings(from, to);
+    CHECK(std::set<std::string>(got.begin(), got.end()) == std::set<std::string>{"/a/x", "/a/y", "/a/gone", "/s~11", "/new"});
+    CHECK(changed_settings(to, to).empty());
+}
+
 TEST_CASE("section() reads a config section without inserting it") {
     const json cfg = {{"arbiter", {{"root", "/etc"}}}, {"broken", 5}};
     CHECK(section(cfg, "arbiter").value("root", "") == "/etc");

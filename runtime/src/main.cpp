@@ -321,6 +321,10 @@ std::string module_option_error(const json &opt, const json &value) {
     return "";
 }
 
+// Only settings below these paths can change while the runtime runs.
+constexpr const char *kLivePrefixes[] = {"/sources/", "/pipelines/", "/sinks/", "/outputs/",
+                                         "/mouth_source", "/pc_address", "/dashboard/enabled"};
+
 int add_epoll(int ep, int fd) {
     epoll_event ev{};
     ev.events = EPOLLIN;
@@ -834,6 +838,8 @@ int main(int argc, char **argv) {
             set_dashboard(value.get<bool>());
             applied = true;
         }
+        if (!applied && origin == Origin::Reload)
+            return;   // The reload lists all the settings that it did not apply.
         if (!applied) {
             LOG.warn("settings: ignoring %s = %s", id.c_str(), value.dump().c_str());
             // Send our value back because SteamVR already shows the rejected value.
@@ -1209,22 +1215,22 @@ int main(int argc, char **argv) {
                         try {
                             json fresh = load(opt);
                             apply_log_level(fresh);
-                            for (auto &s : sources)
-                                for (const char *key : {"process_fps", "rate_divisor", "tracking"}) {
-                                    const json::json_pointer ptr("/sources/" + s.name + "/" + key);
-                                    if (fresh.contains(ptr))
-                                        apply_setting(ptr.to_string(), fresh[ptr], Origin::Reload);
-                                }
-                            for (const char *id :
-                                 {"/pipelines/eye/openness_source", "/pipelines/gaze/gaze_source",
-                                  "/pipelines/gaze/smoothing", "/dashboard/enabled",
-                                  "/mouth_source", "/pc_address"}) {
+                            for (const char *key : {"log_level", "log_levels"})
+                                cfg[key] = fresh[key];
+                            for (const auto &id : changed_settings(cfg, fresh)) {
                                 const json::json_pointer ptr(id);
-                                if (fresh.contains(ptr))
+                                const bool can_be_live = std::any_of(
+                                    std::begin(kLivePrefixes), std::end(kLivePrefixes),
+                                    [&](const char *prefix) { return id.starts_with(prefix); });
+                                if (can_be_live && !unsaved.count(id) && fresh.contains(ptr))
                                     apply_setting(id, fresh[ptr], Origin::Reload);
                             }
-                            for (auto &[out_id, on] : section(fresh, "outputs").items())
-                                apply_setting("/outputs/" + out_id, on, Origin::Reload);
+                            std::string left;
+                            for (const auto &id : changed_settings(cfg, fresh))
+                                if (!unsaved.count(id))
+                                    left += (left.empty() ? "" : ", ") + id;
+                            if (!left.empty())
+                                LOG.warn("config: not applied, restart the runtime to use: %s", left.c_str());
                         } catch (const json::exception &e) {
                             LOG.error("config: reload failed: %s", e.what());
                         }

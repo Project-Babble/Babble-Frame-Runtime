@@ -91,6 +91,25 @@ std::vector<std::string> fix_types(json &cfg, const json &defaults) {
     return fixed;
 }
 
+std::vector<std::string> changed_settings(const json &from, const json &to, const std::string &path) {
+    if (!from.is_object() || !to.is_object())
+        return from == to ? std::vector<std::string>{} : std::vector<std::string>{path};
+    std::vector<std::string> out;
+    for (const auto &[key, v] : to.items()) {
+        const std::string p = (json::json_pointer(path) / key).to_string();
+        if (!from.contains(key)) {
+            out.push_back(p);
+            continue;
+        }
+        const auto inner = changed_settings(from[key], v, p);
+        out.insert(out.end(), inner.begin(), inner.end());
+    }
+    for (const auto &[key, v] : from.items())
+        if (!to.contains(key))
+            out.push_back((json::json_pointer(path) / key).to_string());
+    return out;
+}
+
 const json &section(const json &cfg, const char *key) {
     static const json empty = json::object();
     if (!cfg.is_object())

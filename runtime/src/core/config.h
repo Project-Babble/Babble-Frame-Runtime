@@ -61,6 +61,9 @@ std::vector<std::string> reset_old_defaults(json &config, const json &defaults);
 // Resets each key of cfg that has a JSON kind different from defaults, and returns the keys that it reset.
 std::vector<std::string> fix_types(json &cfg, const json &defaults);
 
+// Returns the JSON pointer of each value that is different, new or missing in "to".
+std::vector<std::string> changed_settings(const json &from, const json &to, const std::string &path = "");
+
 // Returns a config section, or an empty object if the section is missing, and never inserts like operator[].
 const json &section(const json &cfg, const char *key);
 
