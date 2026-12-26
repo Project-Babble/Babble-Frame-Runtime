@@ -1,8 +1,15 @@
 #include <doctest/doctest.h>
 
+#include "platform/curl.h"
 #include "platform/process.h"
 
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string>
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace babble;
 
@@ -31,6 +38,25 @@ TEST_CASE("process: stdin pipe, environment and PATH lookup") {
     REQUIRE(p.wait(5000));
     CHECK(p.exit_code() == 0);
     CHECK(p.read_stdout() == "ping 42\n");
+}
+
+TEST_CASE("curl: a download has limits for a stalled transfer") {
+    const auto dir = std::filesystem::temp_directory_path() / ("babble_curl_" + std::to_string(getpid()));
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "curl") << "#!/bin/sh\necho \"$*\" > \"$BABBLE_CURL_ARGS\"\n";   // This fake curl writes its arguments.
+    chmod((dir / "curl").c_str(), 0755);
+    const std::string path = getenv("PATH");
+    setenv("PATH", (dir.string() + ":" + path).c_str(), 1);
+    setenv("BABBLE_CURL_ARGS", (dir / "args").c_str(), 1);
+    std::string err;
+    CHECK(curl::download("http://example/x", 1, dir / "x", &err, {}, {}));
+    setenv("PATH", path.c_str(), 1);
+    unsetenv("BABBLE_CURL_ARGS");
+    std::string args;
+    std::getline(std::ifstream(dir / "args"), args);
+    for (const char *want : {"--speed-time 60", "--speed-limit 1024", "--connect-timeout 20"})
+        CHECK(args.find(want) != std::string::npos);
+    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("process: terminate stops a child that ignores its input") {

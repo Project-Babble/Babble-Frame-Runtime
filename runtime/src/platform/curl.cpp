@@ -34,7 +34,10 @@ bool download(const std::string &url, uint64_t size, const fs::path &to, std::st
     Process p;
     Process::Options o;
     o.stderr_pipe = true;
-    if (!p.spawn({"curl", "-fsSL", "--retry", "2", "-A", "babble-frame-runtime", "-o", to.string(), url}, o, err))
+    // A stalled transfer stops after a minute below 1 KB/s.
+    if (!p.spawn({"curl", "-fsSL", "--retry", "2", "--speed-time", "60", "--speed-limit", "1024", "--connect-timeout",
+                  "20", "-A", "babble-frame-runtime", "-o", to.string(), url},
+                 o, err))
         return false;
     std::string e;
     while (p.running()) {
