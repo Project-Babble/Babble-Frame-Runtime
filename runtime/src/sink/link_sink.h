@@ -94,7 +94,7 @@ private:
     void ping(uint64_t now);
     void receive(Path *path, int fd, uint64_t now);
     void handle(Path *path, const link::Message &m, const sockaddr_in &from, uint64_t now);
-    void choose(uint64_t now);
+    void choose(uint64_t now, bool moved = false);   // With moved, the active path has a new peer address.
     bool send(int fd, const sockaddr_in &to, const link::Message &m);   // It fails if the socket refuses.
     void send_on(Path &p, const sockaddr_in &to, const link::Message &m);   // Records when a path stops sending.
     bool open_socket(Path &p);   // Binds the socket of the path to the address of its interface.

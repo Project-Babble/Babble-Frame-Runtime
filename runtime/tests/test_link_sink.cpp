@@ -64,7 +64,7 @@ void osc_addresses(const char *p, size_t n, std::set<std::string> *out, int *mes
 struct FakeModule {
     uint16_t control_port = 0;
     int control = -1;
-    std::string mid = "module-1";
+    std::string mid = "module-1", name = "Test PC";
     std::atomic<bool> busy{false}, answer_beacons{true}, drop_data{false};
     std::mutex mutex;
     std::set<std::string> silent_paths;   // The module ignores pings on these paths.
@@ -84,6 +84,11 @@ struct FakeModule {
         control_port = local_port(probe);
         close(probe);
         control = udp_socket(INADDR_LOOPBACK, control_port, true);
+        thread = std::thread([this] { run(); });
+    }
+    // A second PC at another loopback address, with the same port.
+    FakeModule(uint32_t ip, uint16_t port, std::string id, std::string pc)
+        : control_port(port), control(udp_socket(ip, port, true)), mid(std::move(id)), name(std::move(pc)) {
         thread = std::thread([this] { run(); });
     }
     ~FakeModule() {
@@ -128,7 +133,7 @@ struct FakeModule {
                 link::Message offer;
                 offer.type = "offer";
                 offer.mid = mid;
-                offer.name = "Test PC";
+                offer.name = name;
                 offer.busy = busy;
                 reply(from, offer);
             } else if (m->type == "ping") {
@@ -510,4 +515,31 @@ TEST_CASE("link: dongle beacons go only to stations on its own subnet") {
     const auto out = link::on_subnet(dongle, {ip("10.35.78.25"), ip("192.168.0.149"), ip("100.71.126.17"),
                                               ip("10.35.78.1"), ip("10.35.78.255"), ip("10.35.78.30")});
     CHECK(out == std::vector<uint32_t>{ip("10.35.78.25"), ip("10.35.78.30")});
+}
+
+TEST_CASE("link: the data follows the module to a new address while the link lives") {
+    FakeModule before;
+    FakeModule after(INADDR_LOOPBACK + 8, before.control_port, before.mid, before.name);   // The same PC at 127.0.0.9.
+    after.answer_beacons = false;
+    ExpressionState state;
+    StatsRegistry stats;
+    const json threads = json::object();
+    const SignalId jaw = state.add_signal("jawOpen");
+    json cfg = fast_config(before.control_port);
+    cfg["hosts"] = {"127.0.0.9"};
+    cfg["beacon_s"] = {0.1, 0.1};
+    cfg["timeout_s"] = 3;   // The new offer arrives before the timeout.
+    LinkSink sink(cfg, SinkDeps{"pc", threads, state, stats});
+    sink.set_interface_source([] { return std::vector<link::Interface>{two_paths()[0]}; });
+    REQUIRE(sink.start());
+    REQUIRE(eventually([&] { return sink.status().address == "127.0.0.1"; }));
+
+    before.answer_beacons = false;
+    before.silence("dongle", true);
+    after.answer_beacons = true;
+    CHECK(eventually([&] { return sink.status().address == "127.0.0.9"; }, 2000));
+    std::pair<SignalId, Signal> v{jaw, Signal{0.5f, 1.0f, 1}};
+    state.update(std::span(&v, 1));
+    CHECK(eventually([&] { return after.got_data("/jawOpen"); }));
+    sink.stop();
 }

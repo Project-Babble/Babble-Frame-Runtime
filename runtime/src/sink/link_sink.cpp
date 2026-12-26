@@ -502,7 +502,8 @@ void LinkSink::handle(Path *path, const link::Message &m, const sockaddr_in &fro
             LOG.info("%s: found VRCFT module \"%s\" at %s via %s", name_.c_str(), m.name.c_str(),
                      ip_string(from).c_str(), path->kind.c_str());
         }
-        const bool fresh = !path->has_peer || path->mid != m.mid || path->peer.sin_addr.s_addr != from.sin_addr.s_addr;
+        const bool fresh = !path->has_peer || path->mid != m.mid ||
+                           path->peer.sin_addr.s_addr != from.sin_addr.s_addr || path->peer.sin_port != from.sin_port;
         path->has_peer = true;
         path->peer = from;
         path->mid = m.mid;
@@ -510,8 +511,9 @@ void LinkSink::handle(Path *path, const link::Message &m, const sockaddr_in &fro
         if (fresh) {
             path->last_pong_ns = now;   // The offer is also an answer.
             path->good_pongs = 0;
+            path->pings.clear();   // A late pong of the old peer is not an answer of the new one.
         }
-        choose(now);
+        choose(now, fresh && path == active_);
         return;
     }
     if (m.type == "pong") {
@@ -579,7 +581,7 @@ void LinkSink::receive(Path *path, int fd, uint64_t now) {
     }
 }
 
-void LinkSink::choose(uint64_t now) {
+void LinkSink::choose(uint64_t now, bool moved) {
     Path *best = nullptr;
     for (auto &p : paths_)
         if (alive(*p, now) && (!best || rank(p->kind) < rank(best->kind)))
@@ -591,7 +593,7 @@ void LinkSink::choose(uint64_t now) {
         next = best;
     else if (best && best != next && rank(best->kind) < rank(next->kind) && best->good_pongs >= 3)
         next = best;   // Move back to a better path after it proves itself.
-    if (next == active_)
+    if (next == active_ && !moved)
         return;
 
     const Path *previous = active_;
