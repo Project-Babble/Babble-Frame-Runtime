@@ -198,6 +198,30 @@ TEST_CASE("eye source: one bad timestamp costs one frame") {
     CHECK(s["eye.stale_frames"] == 0);
 }
 
+TEST_CASE("eye source: a camera clock with another time does not stop the frames") {
+    for (const int64_t start : {100000000ll, -2000000000ll, 0ll}) {
+        CAPTURE(start);
+        const std::string name = service_name();
+        EyeServiceSim sim(name);
+        sim.stamp_offset_ns = start;
+        REQUIRE(sim.start());
+        Reader r(name);
+        REQUIRE(r.run_pairs(20, 5));
+        // The clock jumps ahead, back and to the right time.
+        for (const int64_t offset : {30000000000ll, -5000000000ll, 0ll}) {
+            CAPTURE(offset);
+            sim.stamp_offset_ns = offset;
+            REQUIRE(r.run_pairs(20, 0.6));
+            const Frame &f = *r.pairs.back().left;
+            CHECK(f.capture_ns <= f.arrival_ns);
+            CHECK(f.capture_ns + 100000000 > f.arrival_ns);
+            CHECK(r.src->camera_fps() == doctest::Approx(90).epsilon(0.1));
+        }
+        CHECK(r.torn + r.crossed == 0);
+        CHECK(r.stat()["eye.restarts"] == 0);
+    }
+}
+
 TEST_CASE("eye source: the camera rate is known at the start and follows a change") {
     const std::string name = service_name();
     EyeServiceSim sim(name);

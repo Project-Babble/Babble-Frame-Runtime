@@ -77,12 +77,18 @@ std::vector<uint8_t> groups_for(const std::vector<size_t> &off, size_t pitch, co
                                 bool *both, std::string *reason);
 bool each_group_full(const std::vector<uint8_t> &group);
 
-// True when the camera timestamps in the headers of 4 + 4 slots are recent and advance, for each camera.
-bool check_stamps(const DmaArena &arena, const std::vector<size_t> &off, ScanClock &clock, std::string *why);
+// True when a camera timestamp is less than 1 s old, and it can be 50 ms ahead.
+inline bool recent_stamp(uint64_t stamp, uint64_t now) {
+    return stamp != 0 && stamp <= now + 50000000ull && now <= stamp + 1000000000ull;
+}
+
+// True when the timestamps of 4 + 4 slots belong together and advance, with `any_offset` also far from the time of `clock`.
+bool check_stamps(const DmaArena &arena, const std::vector<size_t> &off, ScanClock &clock, std::string *why,
+                  bool any_offset = true);
 
 // Takes the ring with its first slot headers at `left` and `right` if the camera timestamps prove it, also when dark.
 bool check_known_ring(const DmaArena &arena, size_t left, size_t right, size_t pitch, ScanClock &clock,
-                      std::string *why, Ring *out);
+                      std::string *why, Ring *out, bool any_offset = true);
 
 // Looks for the ring in memory that changed recently (DmaArena::block_changed). Takes about 1.6 s when there are
 // candidates. `log` gets one line for each decision.

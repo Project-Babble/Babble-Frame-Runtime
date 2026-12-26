@@ -27,6 +27,34 @@ inline uint64_t header_stamp(const uint8_t *header) {
     return t;
 }
 
+// Decides for one camera if a timestamp is a real time, only right in relation to the others, or wrong.
+class StampCheck {
+public:
+    struct Result {
+        bool good = false;
+        bool offset = false;    // The timestamp is good only in relation to the others.
+        bool restart = false;   // The timestamps before this one came from another clock.
+    };
+    static constexpr int kOffsetFrames = 4;   // After this many frames in a row, the clock of the camera is different.
+
+    // Call it one time for each new frame, with the time on CLOCK_MONOTONIC_RAW.
+    Result check(uint64_t stamp, uint64_t raw_now) {
+        if (recent_stamp(stamp, raw_now)) {
+            const bool restart = run_ >= kOffsetFrames;
+            run_ = 0;
+            return {true, false, restart};
+        }
+        const bool follows = stamp > last_ && stamp - last_ < 1000000000ull;
+        run_ = follows ? run_ + 1 : 1;
+        last_ = stamp;
+        return {run_ >= kOffsetFrames, run_ >= kOffsetFrames, run_ == kOffsetFrames};
+    }
+
+private:
+    uint64_t last_ = 0;
+    int run_ = 0;   // The number of frames in a row that are not recent but follow each other.
+};
+
 // Finds new frames from the slot headers alone, one cache line each, and reads the pixels only of a slot whose header
 // changed. The order in which the header and the pixels are written is not known, so a changed slot must also stay the
 // same for one poll and during the copy.

@@ -295,9 +295,10 @@ bool each_group_full(const std::vector<uint8_t> &group) {
     return true;
 }
 
-bool check_stamps(const DmaArena &arena, const std::vector<size_t> &off, ScanClock &clock, std::string *why) {
-    constexpr uint64_t kAheadNs = 50000000ull, kRecentNs = 1000000000ull;
-    constexpr double kWaitS = 0.5;   // Two frames take 133 ms at 15 fps, the lowest camera rate.
+bool check_stamps(const DmaArena &arena, const std::vector<size_t> &off, ScanClock &clock, std::string *why,
+                  bool any_offset) {
+    constexpr uint64_t kSpanNs = 1000000000ull;           // Four frames take 200 ms at 15 fps, the lowest camera rate.
+    constexpr double kWaitS = 0.5, kOffsetWaitS = 0.2;   // Two frames take 133 ms at 15 fps.
     auto no = [&](const char *reason) {
         *why = reason;
         return false;
@@ -307,24 +308,28 @@ bool check_stamps(const DmaArena &arena, const std::vector<size_t> &off, ScanClo
         return no("not 4 + 4 slots");
     uint64_t newest[2] = {0, 0};
     int frames[2] = {-1, -1};   // The first look is not a new frame.
+    bool recent = true;
     const double t0 = clock.now();
     while (frames[0] < 2 || frames[1] < 2) {
         if (clock.stopped())
             return no("stopped");
-        if (clock.now() - t0 > kWaitS)
-            return no("the timestamps do not advance");
+        if (clock.now() - t0 > (recent ? kWaitS : kOffsetWaitS))
+            return no(recent ? "the timestamps do not advance" : "no recent timestamps");
         if (frames[0] >= 0)
             clock.wait();
         for (size_t k = 0; k < off.size(); k++) {
             uint64_t t = 0;
             arena.copy(off[k] - kHeaderBytes, reinterpret_cast<uint8_t *>(&t), sizeof(t));
-            const uint64_t now = clock.stamp_now();
-            if (t == 0 || t > now + kAheadNs || now > t + kRecentNs)
+            recent = recent && recent_stamp(t, clock.stamp_now());
+            if (t == 0 || (!recent && !any_offset))
                 return no("no recent timestamps");
             if (t < seen[k])
                 return no("a timestamp went back");
             seen[k] = t;
         }
+        const auto [low, high] = std::minmax_element(seen.begin(), seen.end());
+        if (*high - *low > kSpanNs)
+            return no("no recent timestamps");
         for (size_t g = 0; g < 2; g++) {
             const auto first = seen.begin() + long(g * kSlotsPerCamera), last = first + long(kSlotsPerCamera);
             for (auto a = first; a != last; ++a)
@@ -341,7 +346,7 @@ bool check_stamps(const DmaArena &arena, const std::vector<size_t> &off, ScanClo
 }
 
 bool check_known_ring(const DmaArena &arena, size_t left, size_t right, size_t pitch, ScanClock &clock,
-                      std::string *why, Ring *out) {
+                      std::string *why, Ring *out, bool any_offset) {
     auto no = [&](const char *reason) {
         *why = reason;
         return false;
@@ -353,7 +358,7 @@ bool check_known_ring(const DmaArena &arena, size_t left, size_t right, size_t p
     for (size_t o : off)
         if (o + kFrameBytes > arena.size())
             return no("outside the buffer");
-    if (!check_stamps(arena, off, clock, why))
+    if (!check_stamps(arena, off, clock, why, any_offset))
         return false;
     for (size_t o : off)
         if (!padding_is_clean(arena, o))

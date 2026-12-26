@@ -41,6 +41,7 @@ public:
     std::atomic<bool> running[2] = {true, true};    // A stopped camera writes no frames.
     std::atomic<uint64_t> skip_at[2] = {0, 0};      // This frame number is not written.
     std::atomic<uint64_t> bad_stamp_at[2] = {0, 0}; // This frame gets a timestamp 1 h ahead.
+    std::atomic<int64_t> stamp_offset_ns{0};        // The clock of the cameras is ahead by this much.
     std::atomic<uint64_t> frames[2] = {0, 0};       // The number of the newest frame.
 
     explicit EyeServiceSim(std::string name) : name_(std::move(name)) {}
@@ -170,7 +171,7 @@ private:
             if (stop_ || !running[g] || n == skip_at[g])
                 continue;
             uint8_t header[eyescan::kHeaderBytes] = {};
-            uint64_t stamp = t + (mono_raw_ns() - mono_ns());
+            uint64_t stamp = t + (mono_raw_ns() - mono_ns()) + uint64_t(stamp_offset_ns.load());
             if (n == bad_stamp_at[g])
                 stamp += 3600ull * 1000000000ull;
             memcpy(header, &stamp, 8);

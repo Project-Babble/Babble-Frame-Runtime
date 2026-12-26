@@ -278,8 +278,8 @@ private:
 }
 
 // First the place of the last ring, then the fixed offsets from the control block, whose usual places are in the config.
-bool ScanEyeSource::known_place(ScanClock &clock, Ring *ring, std::string *why) {
-    if (!last_ring_.off.empty() && check_stamps(arena_, last_ring_.off, clock, why)) {
+bool ScanEyeSource::known_place(ScanClock &clock, Ring *ring, std::string *why, bool any_offset) {
+    if (!last_ring_.off.empty() && check_stamps(arena_, last_ring_.off, clock, why, any_offset)) {
         *ring = last_ring_;
         ring->reason = "last place, the timestamps advance";
         return true;
@@ -288,7 +288,8 @@ bool ScanEyeSource::known_place(ScanClock &clock, Ring *ring, std::string *why) 
     for (uint32_t base : candidates_) {
         const DspClient::Layout l;
         std::string r;
-        if (check_known_ring(arena_, size_t(base) + l.ring_l, size_t(base) + l.ring_r, l.slot_stride, clock, &r, ring))
+        if (check_known_ring(arena_, size_t(base) + l.ring_l, size_t(base) + l.ring_r, l.slot_stride, clock, &r, ring,
+                             any_offset))
             return true;
         char buf[128];
         snprintf(buf, sizeof(buf), "%s0x%x: %s", why->empty() ? "" : "; ", base, r.c_str());
@@ -306,9 +307,11 @@ bool ScanEyeSource::search(Ring *ring) {
     std::string last_stop = "-";
     auto log_line = [](const std::string &l) { LOG.debug("eye: %s", l.c_str()); };
     std::string why_not = "-";
+    int looks = 0;
     auto known = [&] {
         std::string why;
-        if (!known_place(clock, ring, &why)) {
+        // A look for timestamps with an offset takes longer, so do it only each 10th time.
+        if (!known_place(clock, ring, &why, looks++ % 10 == 0)) {
             if (why != why_not && !stop_)
                 LOG.info("eye: the ring is not at a known place (%s)", why.c_str());
             why_not = why;
@@ -400,9 +403,16 @@ void ScanEyeSource::stream(const Ring &ring) {
     uint64_t last_change = mono_ns(), last_pair = last_change, next_second = 0;
     uint32_t pair_count = 0, seq = 0;
 
-    auto good_stamp = [](uint64_t stamp) {
-        const uint64_t raw = mono_raw_ns();
-        return stamp != 0 && stamp <= raw + 50000000ull && raw <= stamp + 1000000000ull;
+    StampCheck stamp_check[2];
+    bool offset[2] = {false, false}, warned = false;   // The clock of this camera is different, so use the arrival time.
+    std::vector<std::pair<uint64_t, StampCheck::Result>> checked(ring.off.size());   // The last result of each slot.
+    auto check_stamp = [&](size_t k) {
+        auto &[stamp, result] = checked[k];
+        if (stamp != watcher.stamp(k)) {
+            stamp = watcher.stamp(k);
+            result = stamp_check[ring.group[k]].check(stamp, mono_raw_ns());
+        }
+        return result;
     };
     auto to_mono = [&](uint64_t stamp) { return uint64_t(int64_t(stamp) + raw_to_mono_ns_); };
 
@@ -455,8 +465,8 @@ void ScanEyeSource::stream(const Ring &ring) {
         if (watcher.look(arena_, now)) {
             last_change = now;
             for (size_t k : watcher.changed())
-                if (watcher.changed_ns(k) == now && good_stamp(watcher.stamp(k)))
-                    plan.seen(ring.group[k], to_mono(watcher.stamp(k)), now);
+                if (watcher.changed_ns(k) == now && check_stamp(k).good)
+                    plan.seen(ring.group[k], watcher.stamp(k), now);
         }
         bool wait[2] = {false, false};   // An older frame of this camera is not complete yet.
         for (size_t k : watcher.changed()) {
@@ -464,10 +474,20 @@ void ScanEyeSource::stream(const Ring &ring) {
             if (wait[g])
                 continue;
             const uint64_t t = watcher.stamp(k);
-            if (!good_stamp(t)) {   // Do not keep it as the last timestamp, or all later frames look old.
+            const StampCheck::Result check = check_stamp(k);
+            if (!check.good) {   // Do not keep it as the last timestamp, or all later frames look old.
                 bad_stamps_.add();
                 watcher.done(k);
                 continue;
+            }
+            if (check.restart || offset[g] != check.offset) {
+                offset[g] = check.offset;
+                last_stamp[g] = 0;
+                rate[g].clear();
+                plan.forget(g);
+                if (offset[g] && !std::exchange(warned, true))
+                    LOG.warn("eye: the frame timestamps are %.1f s from the clock, so the arrival time is used",
+                             double(int64_t(t - mono_raw_ns())) * 1e-9);
             }
             IFrameTap *tap = tap_.load(std::memory_order_relaxed);
             std::shared_ptr<Frame> frame;
@@ -539,8 +559,8 @@ void ScanEyeSource::stream(const Ring &ring) {
             if ((!forward && !want_tap) || !pend[0] || !pend[1])
                 continue;
 
-            const uint64_t cap_l = to_mono(pairer.stamp(0));
-            const uint64_t cap_r = to_mono(pairer.stamp(1));
+            const uint64_t cap_l = offset[0] ? pend_arrival[0] : to_mono(pairer.stamp(0));
+            const uint64_t cap_r = offset[1] ? pend_arrival[1] : to_mono(pairer.stamp(1));
             StereoFrame sf;
             seq++;
             for (int side = 0; side < 2; side++) {

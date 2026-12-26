@@ -65,7 +65,7 @@ private:
     bool connection_lost();
     std::string thread_error();
     bool search(eyescan::Ring *ring);
-    bool known_place(eyescan::ScanClock &clock, eyescan::Ring *ring, std::string *why);
+    bool known_place(eyescan::ScanClock &clock, eyescan::Ring *ring, std::string *why, bool any_offset);
     void stream(const eyescan::Ring &ring);
     void update_clock_offset();
     void read_rate_word();

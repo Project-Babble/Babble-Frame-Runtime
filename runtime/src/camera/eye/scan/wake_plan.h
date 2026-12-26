@@ -16,7 +16,10 @@ public:
 
     explicit WakePlan(uint64_t poll_ns) : poll_ns_(poll_ns) {}
 
-    // A frame of camera `g` with timestamp `stamp` was seen for the first time at `now`, on the same clock.
+    // The timestamps of camera `g` changed to another time, so forget the old ones.
+    void forget(int g) { side_[g] = {}; }
+
+    // A frame of camera `g` with timestamp `stamp` was seen for the first time at `now`, which can be another clock.
     void seen(int g, uint64_t stamp, uint64_t now) {
         Side &s = side_[g];
         if (stamp <= s.stamp)
