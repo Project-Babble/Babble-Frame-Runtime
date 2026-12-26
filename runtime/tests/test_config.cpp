@@ -415,11 +415,19 @@ TEST_CASE("the shared diagnostics report has no credentials, PC address or camer
     CHECK(shown["capture"]["upload"]["secret_key"] == "(hidden)");
     CHECK(shown["capture"]["upload"]["bucket"] == "mine");
     const std::string text = "log: linked to 192.168.1.20, 127.0.0.1, camera 1e45:0209@1-1\n" + shown.dump(2);
-    const std::string out = diag::hide_private(text, {"", "192.168.1.20", "127.0.0.1"},
-                                               {"", "303a:8000:ABC123", "1e45:0209@1-1"});
+    const std::string out = diag::hide_private(text, {"", "303a:8000:ABC123", "1e45:0209@1-1"});
     CHECK(out.find("secret-value") == std::string::npos);
     CHECK(out.find("192.168.1.20") == std::string::npos);
     CHECK(out.find("ABC123") == std::string::npos);
     CHECK(out.find("303a:8000:(hidden serial)") != std::string::npos);
     CHECK(out.find("127.0.0.1, camera 1e45:0209@1-1") != std::string::npos);
+
+    // The log can have addresses and cameras that are not in the config now.
+    CHECK(diag::hide_private("found \"PC\" at 10.0.0.7. linked (dongle0, 10.0.0.70:46767), http://10.0.0.7/x, 0.0.0.0:6767", {}) ==
+          "found \"PC\" at (hidden address 1). linked (dongle0, (hidden address 2):46767), http://(hidden address 1)/x, "
+          "0.0.0.0:6767");
+    CHECK(diag::hide_private("open 1234:abcd:SER-9, /cameras/1234:abcd:SER-9/rotate \"1234:abcd:My 9\"", {"1234:abcd:My 9"}) ==
+          "open 1234:abcd:(hidden serial), /cameras/1234:abcd:(hidden serial)/rotate \"1234:abcd:(hidden serial)\"");
+    const std::string plain = "V1.4 kernel 7.2.0-1 12:34:56.789 1.2.3 1.2.3.4.5 300.1.1.1 x1.2.3.4 1.2.3. ab:cd:ef 1234:5678 1.";
+    CHECK(diag::hide_private(plain, {}) == plain);
 }

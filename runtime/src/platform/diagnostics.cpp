@@ -6,10 +6,12 @@
 #include "defaults_json.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 
 #include <sys/utsname.h>
 #include <unistd.h>
@@ -70,6 +72,34 @@ void replace_all(std::string &text, const std::string &what, const std::string &
         text.replace(at, what.size(), with);
 }
 
+// Returns the length of the IPv4 address at the start of s, or 0.
+size_t ipv4_length(std::string_view s) {
+    size_t at = 0;
+    for (int part = 0; part < 4; part++) {
+        if (part && (at >= s.size() || s[at++] != '.'))
+            return 0;
+        const size_t first = at;
+        int value = 0;
+        while (at < s.size() && at - first < 3 && isdigit(uint8_t(s[at])))
+            value = value * 10 + (s[at++] - '0');
+        if (at == first || value > 255)
+            return 0;
+    }
+    if (at < s.size() && s[at] == '.')   // It can be the end of a sentence.
+        return at + 1 < s.size() && isdigit(uint8_t(s[at + 1])) ? 0 : at;
+    return at < s.size() && isdigit(uint8_t(s[at])) ? 0 : at;
+}
+
+// Returns the length of the "vvvv:pppp:" of a USB camera id at the start of s when a serial follows, or 0.
+size_t camera_id_length(std::string_view s) {
+    if (s.size() < 11 || s[4] != ':' || s[9] != ':' || isspace(uint8_t(s[10])) || s[10] == '(')
+        return 0;
+    for (size_t i : {0, 1, 2, 3, 5, 6, 7, 8})
+        if (!isxdigit(uint8_t(s[i])))
+            return 0;
+    return 10;
+}
+
 }
 
 nlohmann::json without_secrets(nlohmann::json cfg) {
@@ -78,15 +108,35 @@ nlohmann::json without_secrets(nlohmann::json cfg) {
     return cfg;
 }
 
-std::string hide_private(std::string text, const std::vector<std::string> &addresses,
-                         const std::vector<std::string> &camera_ids) {
-    for (const auto &a : addresses)
-        if (!a.empty() && a.rfind("127.", 0) != 0)
-            replace_all(text, a, "(hidden address)");
-    for (const auto &id : camera_ids)
+std::string hide_private(std::string text, const std::vector<std::string> &camera_ids) {
+    for (const auto &id : camera_ids)   // A serial can have spaces, which the search below does not know.
         if (id.size() > 10 && id[4] == ':' && id[9] == ':')   // An id without a serial has "@" and the USB port here.
             replace_all(text, id, id.substr(0, 10) + "(hidden serial)");
-    return text;
+    std::string out;
+    std::vector<std::string> addresses;   // Each address keeps its number in the report.
+    for (size_t at = 0; at < text.size();) {
+        const std::string_view rest = std::string_view(text).substr(at);
+        const char before = at ? text[at - 1] : ' ';
+        const bool start = !isalnum(uint8_t(before)) && before != '.';
+        if (const size_t n = start ? ipv4_length(rest) : 0) {
+            const std::string a(rest.substr(0, n));
+            if (a.rfind("127.", 0) == 0 || a == "0.0.0.0") {
+                out += a;
+            } else {
+                const auto it = std::find(addresses.begin(), addresses.end(), a);
+                out += "(hidden address " + std::to_string(it - addresses.begin() + 1) + ")";
+                if (it == addresses.end())
+                    addresses.push_back(a);
+            }
+            at += n;
+        } else if (const size_t id = start && before != ':' ? camera_id_length(rest) : 0) {
+            out += std::string(rest.substr(0, id)) + "(hidden serial)";
+            at += std::min(rest.size(), rest.find_first_of(" \t\n\"',;/)", id));
+        } else {
+            out += text[at++];
+        }
+    }
+    return out;
 }
 
 std::vector<std::string> session_info(const nlohmann::json &cfg, const fs::path &models_dir) {
