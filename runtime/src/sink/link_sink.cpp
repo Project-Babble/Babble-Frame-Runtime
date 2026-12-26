@@ -510,12 +510,16 @@ void LinkSink::handle(Path *path, const link::Message &m, const sockaddr_in &fro
                      ip_string(from).c_str(), path->kind.c_str());
         }
         module_preferred_ |= preferred;
+        set_mode(m);
+        // A module can answer from two addresses, so keep the current one while it answers the pings.
+        if (path->has_peer && path->mid == m.mid && now - path->last_pong_ns < 2 * ping_ns_ &&
+            (!preferred || pc_address_ == ntohl(path->peer.sin_addr.s_addr)))
+            return;
         const bool fresh = !path->has_peer || path->mid != m.mid ||
                            path->peer.sin_addr.s_addr != from.sin_addr.s_addr || path->peer.sin_port != from.sin_port;
         path->has_peer = true;
         path->peer = from;
         path->mid = m.mid;
-        set_mode(m);
         if (fresh) {
             path->last_pong_ns = now;   // The offer is also an answer.
             path->good_pongs = 0;

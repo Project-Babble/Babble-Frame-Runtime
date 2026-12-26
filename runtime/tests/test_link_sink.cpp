@@ -551,6 +551,25 @@ TEST_CASE("link: the data follows the module to a new address while the link liv
     sink.stop();
 }
 
+TEST_CASE("link: a module that answers from two addresses keeps the first one") {
+    FakeModule one;
+    FakeModule two(INADDR_LOOPBACK + 8, one.control_port, one.mid, one.name);   // The same PC at 127.0.0.9.
+    ExpressionState state;
+    StatsRegistry stats;
+    const json threads = json::object();
+    json cfg = fast_config(one.control_port);
+    cfg["hosts"] = {"127.0.0.9"};
+    cfg["beacon_s"] = {0.1, 0.1};
+    LinkSink sink(cfg, SinkDeps{"pc", threads, state, stats});
+    sink.set_interface_source([] { return std::vector<link::Interface>{two_paths()[0]}; });
+    REQUIRE(sink.start());
+    REQUIRE(eventually([&] { return !sink.status().address.empty(); }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    CHECK(sink.active_path() == "dongle");
+    CHECK(json::parse(stats.render())["pc.switches"] == 0);
+    sink.stop();
+}
+
 TEST_CASE("link: the PC address chooses the PC, and without it the first PC stays") {
     FakeModule first;
     FakeModule chosen(INADDR_LOOPBACK + 8, first.control_port, "module-2", "Chosen PC");   // This PC is at 127.0.0.9.
