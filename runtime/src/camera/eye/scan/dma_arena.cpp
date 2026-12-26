@@ -63,6 +63,8 @@ uint64_t DmaArena::fingerprint(size_t off, size_t len) const {
     for (size_t i = 0; i < len; i += step)
         drop_line(ptr_ + off + i);
     barrier();
+    for (size_t i = 0; i < len; i += step)
+        __builtin_prefetch(ptr_ + off + i);
     uint64_t h = 1469598103934665603ull;   // idk man
     for (size_t i = 0; i < len; i += step) {
         h ^= *reinterpret_cast<const volatile uint8_t *>(ptr_ + off + i);
@@ -94,6 +96,9 @@ void DmaArena::copy_each(std::span<const size_t> off, size_t len, uint8_t *out) 
         drop_lines(ptr_ + o, len);
     }
     barrier();
+    // The reads are far apart, so start all of them before the first one is needed.
+    for (size_t o : off)
+        __builtin_prefetch(ptr_ + o);
     for (size_t o : off) {
         memcpy(out, ptr_ + o, len);
         out += len;
