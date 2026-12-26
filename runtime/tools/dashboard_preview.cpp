@@ -54,6 +54,9 @@ int main(int argc, char **argv) {
         {"/pipelines/gaze/gaze_source", "Gaze Source",
          "Independent lets each eye move on its own. Combined uses the single gaze of SteamVR.", "", {0, 1}, 0, false,
          ChoicePage::EyeSources, {"Independent", "Combined"}, {"independent", "combined"}},
+        {"/pipelines/eye/dsp/enabled", "Eye Model on the DSP",
+         "Saves battery on a headset with the H2 eye guest. Uses the CPU without it.", "", {0, 1}, 1, true,
+         ChoicePage::EyeSources},
         {"/pipelines/eye/combine_widen", "Combine Eye Widen", "Both eyes get the average Widen of the two eyes.", "",
          {0, 1}, 1, true, ChoicePage::EyeModifiers},
         {"/pipelines/eye/combine_dilation", "Combine Pupil Dilation",
@@ -74,6 +77,8 @@ int main(int argc, char **argv) {
     };
     Status tracking{true, Worn::Yes, feed(Health::Working, 119.8), feed(Health::Working, 90.1)};
     tracking.visualizer = AppState::Stopped;
+    tracking.choice_hints["/pipelines/eye/dsp/enabled"] =
+        "On the CPU. The DSP guest is for another eye model. Update the H2 guest.";
     // This eye looks left and up, and is wide open.
     tracking.eyes[0] = {true, true, -18, 6, 1.0, 0.6, true, 0.843, true, 0.742, 0.941, true, 0.62, true, 0.3};
     // This eye is half closed and the calibration is not complete.
