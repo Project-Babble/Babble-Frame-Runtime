@@ -26,11 +26,12 @@ public:
         s.stamp = stamp;
         s.gap[1] = s.gap[0];
         s.gap[0] = gap < kIdleNs ? gap : 0;
-        const uint64_t delay = now > stamp ? now - stamp : 0;
-        if (!s.delay || delay < s.delay)
+        const int64_t delay = int64_t(now - stamp);
+        if (!s.have_delay || delay < s.delay)
             s.delay = delay;
         else if (!slept_)   // After a sleep the frame can be older than it looks.
             s.delay += (delay - s.delay) / 8;
+        s.have_delay = true;
         if (slept_ && full_sleep_) {
             margin_ns_ += 250000;   // The frame came during the sleep, so wake earlier from now on.
             on_time_ = 0;
@@ -59,7 +60,7 @@ public:
                 break;
             }
             margin_ns_ = std::min(margin_ns_, std::max(period / 3, kMinMarginNs));
-            wake = std::min(wake, s.stamp + period + s.delay - margin_ns_);
+            wake = std::min(wake, s.stamp + period + uint64_t(s.delay) - margin_ns_);
         }
         if (wake == UINT64_MAX || wake <= now + poll_ns_)
             return now > last_seen_ + kIdleNs ? std::max(poll_ns_, kIdlePollNs) : poll_ns_;
@@ -74,7 +75,8 @@ private:
     struct Side {
         uint64_t stamp = 0;
         uint64_t gap[2] = {0, 0};   // The last two gaps between timestamps, or 0 when not known.
-        uint64_t delay = 0;         // From the timestamp to the time when the header changes.
+        int64_t delay = 0;          // From the timestamp to the time when the header changes, also for a clock that is ahead.
+        bool have_delay = false;
     };
 
     const uint64_t poll_ns_;

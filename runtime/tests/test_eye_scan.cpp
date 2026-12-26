@@ -561,6 +561,7 @@ struct PlanSim {
     double fps = 90;
     uint64_t skew = 120000;          // The right camera writes this much later.
     int skip_right = 0;              // The right camera does not send this many frames.
+    int64_t clock_error = 0;         // The timestamps are ahead of the real time by this much.
     uint64_t now = 1000000000, next = 1000000000, longest = 0, worst_wait = 0;
     uint64_t last[2] = {0, 0};
     std::vector<uint64_t> frames[2];   // The timestamps of the frames that the reader did not see yet.
@@ -580,7 +581,7 @@ struct PlanSim {
                 size_t n = 0;
                 while (!frames[g].empty() && frames[g][0] + kDelay + (g ? skew : 0) <= now) {
                     worst_wait = std::max(worst_wait, now - frames[g][0] - kDelay - (g ? skew : 0));
-                    plan.seen(g, frames[g][0], now);
+                    plan.seen(g, frames[g][0] + uint64_t(clock_error), now);
                     last[g] = frames[g][0];
                     frames[g].erase(frames[g].begin());
                     seen[g]++;
@@ -611,6 +612,19 @@ TEST_CASE("eye scan: the wake plan sleeps until just before each frame") {
         CHECK(double(s.looks) < fps * 10 * 7);
         CHECK(s.longest < uint64_t(1e9 / fps));
         CHECK(s.worst_wait < 600000);
+    }
+}
+
+TEST_CASE("eye scan: the wake plan does not need the right time in the timestamps") {
+    for (const int64_t error : {8000000ll, 20000000ll, 30000000000ll, -900000000ll}) {
+        PlanSim s;
+        s.clock_error = error;
+        s.run(1);
+        s.reset();
+        s.run(5);
+        CAPTURE(error);
+        CHECK(s.worst_wait < 600000);
+        CHECK(double(s.looks) < 90 * 5 * 7);
     }
 }
 
