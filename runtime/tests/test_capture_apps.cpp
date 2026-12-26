@@ -299,7 +299,7 @@ TEST_CASE("uploader: package, encrypt and PUT a consented session; resume after 
     }
     auto make_session = [&](const std::string &id, bool consent) {
         json s = {{"format", 2}, {"id", id}, {"status", "complete"}, {"routine", "eye"},
-                  {"consent", consent ? json{{"version", "t"}} : json(nullptr)}};
+                  {"consent", consent ? json{{"version", "t"}, {"accepted_ns", 1}} : json(nullptr)}};
         write(caps / id / "session.json", s.dump());
     };
     make_session("s1", true);
@@ -350,6 +350,12 @@ TEST_CASE("uploader: package, encrypt and PUT a consented session; resume after 
     Uploader up(cfg, caps, json::object(), [] { return false; }, transport, packager);
     CHECK(up.available());
     CHECK(up.queue("s2").code == "bad_request");   // The user did not give consent.
+    for (const char *c : {"{}", R"({"accepted":false})", R"({"version":"t"})", R"({"accepted_ns":1})", "true",
+                          R"({"version":"","accepted_ns":1})", R"({"version":"t","accepted_ns":0})",
+                          R"({"version":1,"accepted_ns":"1"})", R"({"version":"t","accepted_ns":1,"accepted":false})"}) {
+        write(caps / "s3" / "session.json", std::string(R"({"status":"complete","consent":)") + c + "}");
+        CHECK_MESSAGE(up.queue("s3").code == "bad_request", c);
+    }
     CHECK(up.queue("../etc").code == "bad_request");
     CHECK(up.queue("nope").code == "bad_request");
     REQUIRE(up.queue("s1").ok);

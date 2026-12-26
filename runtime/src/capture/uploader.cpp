@@ -56,6 +56,15 @@ bool valid_session_id(const std::string &s) {
            s[0] != '.';
 }
 
+// Returns true if the user accepted a version of the consent text at a known time.
+bool has_consent(const json &session) {
+    const auto c = session.find("consent");
+    if (c == session.end() || !c->is_object() || c->value("accepted", json(true)) != true)
+        return false;
+    const json version = c->value("version", json()), at = c->value("accepted_ns", json());
+    return version.is_string() && version != "" && at.is_number_integer() && at > 0;
+}
+
 std::string trim(std::string s) {
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' '))
         s.pop_back();
@@ -234,7 +243,7 @@ Result Uploader::queue(const std::string &session) {
         return Result::fail("bad_request", "no such session");
     if (s.value("status", "") != "complete")
         return Result::fail("bad_request", "the session isn't complete");
-    if (!s.contains("consent") || s["consent"].is_null())
+    if (!has_consent(s))
         return Result::fail("bad_request", "the session has no consent; it can't be uploaded");
     json u = read_json(sdir / "upload.json");
     if (u.is_object() && u.value("state", "") == "done")
@@ -311,7 +320,7 @@ bool Uploader::upload_one(const fs::path &sdir) {
         u["stage"] = name;
         write_json(sdir / "upload.json", u);
     };
-    if (!s.is_object() || s.value("status", "") != "complete" || !s.contains("consent") || s["consent"].is_null())
+    if (!s.is_object() || s.value("status", "") != "complete" || !has_consent(s))
         return fatal("not a complete, consented session");
     const auto keep_going = [this] {
         std::lock_guard<std::mutex> lock(mutex_);
