@@ -22,7 +22,7 @@ struct ProbePipeline : PipelineBase {
         id = deps_.state.add_signal("jawOpen");
         return true;
     }
-    void process(const StereoFrame &) override {}
+    void process(const StereoFrame &) override { emit(0.8f); }
     std::vector<std::pair<SignalId, Signal>> neutral(uint64_t now) const override { return {{id, {0.0f, 0.0f, now}}}; }
     void reset_session() override { resets++; }
     // Does what process() does at the end of a frame.
@@ -66,6 +66,42 @@ TEST_CASE("a held pipeline publishes neutral values once and drops frames until 
 
     p.on_presence(true);    // The headset is already worn, so there is no change and no reset.
     CHECK(p.resets == 2);
+}
+
+TEST_CASE("a pipeline goes neutral when its source stops, but not at a slow camera") {
+    const nlohmann::json threads = nlohmann::json::object();
+    ExpressionState state;
+    StatsRegistry stats;
+    LatestSlot<StereoFrame> slot;
+    ProbePipeline p({{"from", "cam"}},
+                    PipelineDeps{"probe", threads, [&](const std::string &) { return &slot; }, state, stats, {}, {}});
+    REQUIRE(p.init());
+    auto jaw = [&] { return state.snapshot().signals[p.id].value; };
+    auto frame = [&] {
+        StereoFrame sf;
+        sf.capture_ns = mono_ns();
+        slot.put(std::move(sf));
+        sleep_ns(50000000);
+    };
+    p.emit(0.5f);
+    p.start();
+    sleep_ns(1300000000);
+    CHECK(jaw() == doctest::Approx(0.5f));   // There was no frame yet, so nothing stopped.
+    frame();
+    CHECK(jaw() == doctest::Approx(0.8f));
+    sleep_ns(600000000);                     // A short stop changes nothing.
+    CHECK(jaw() == doctest::Approx(0.8f));
+    frame();
+    sleep_ns(1300000000);
+    CHECK(jaw() == 0.0f);
+    p.on_presence(false);
+    frame();                                 // The headset is off, so the frame does not end the neutral values.
+    CHECK(jaw() == 0.0f);
+    p.on_presence(true);
+    frame();
+    CHECK(jaw() == doctest::Approx(0.8f));
+    CHECK(p.resets == 1);                    // Only the headset resets the session.
+    p.stop();
 }
 
 #if BABBLE_FRUNK_MOUTH

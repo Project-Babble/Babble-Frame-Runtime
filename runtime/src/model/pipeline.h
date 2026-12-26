@@ -107,7 +107,7 @@ protected:
     LatencyStat preprocess_, inference_, capture_to_state_;
 
 private:
-    enum Hold : uint8_t { kHeadsetOff = 1, kFeedOff = 2 };
+    enum Hold : uint8_t { kHeadsetOff = 1, kFeedOff = 2, kNoFrames = 4 };
     void hold(Hold reason, bool on);
     std::mutex publish_mutex_;   // This mutex keeps publish() in order with the neutral values.
     uint8_t held_ = 0;           // Lock publish_mutex_ before you use the Hold bits.

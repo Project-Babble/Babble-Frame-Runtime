@@ -15,6 +15,7 @@
 
 namespace {
 const babble::log::Logger LOG("pipeline");
+constexpr uint64_t kNoFramesNs = 1000000000ull;   // Longer than the slowest camera and a short hiccup.
 }
 
 namespace babble {
@@ -85,7 +86,8 @@ void PipelineBase::hold(Hold reason, bool on) {
         const auto values = neutral(mono_ns());
         if (!values.empty())
             deps_.state.update(values);
-        reset_session();
+        if (reason != kNoFrames)   // The same person still wears the headset, so keep the calibration.
+            reset_session();
     }
 }
 
@@ -116,10 +118,23 @@ void PipelineBase::stop() {
 }
 
 void PipelineBase::run() {
+    uint64_t last_frame = 0;   // 0 before the first frame and during the hold.
+    bool lost = false;
     while (!stop_) {
         auto sf = input_->wait_take(std::chrono::milliseconds(200));
-        if (!sf)
+        if (!sf) {
+            if (last_frame && mono_ns() - last_frame > kNoFramesNs) {
+                LOG.info("pipeline %s: no frames from %s, so the values are neutral", name_.c_str(), source_.c_str());
+                hold(kNoFrames, true);
+                last_frame = 0;
+                lost = true;
+            }
             continue;
+        }
+        if (lost)
+            hold(kNoFrames, false);
+        lost = false;
+        last_frame = mono_ns();
         for (ISink *tap : deps_.frame_taps)
             tap->offer_frames(source_, *sf);
         process(*sf);
