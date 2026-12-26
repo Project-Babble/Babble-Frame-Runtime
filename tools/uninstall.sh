@@ -57,6 +57,7 @@ if $restart && pgrep -x babble-runtime >/dev/null && systemctl --user --quiet is
   systemctl --user restart steamvr.service
 fi
 
+rm -rf "$dir.previous" "$dir.failed"   # Remove these first because the driver shim can go back to the previous build.
 rm -rf "$dir"
 # Remove the copy of this script if it is in the default location.
 [[ "$(dirname "$dir")" == "$HOME/.local/share/babble-frame-runtime" ]] && rm -f "$(dirname "$dir")/uninstall.sh"

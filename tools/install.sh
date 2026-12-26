@@ -10,9 +10,10 @@
 #                 (default: ~/.local/share/babble-frame-runtime/babble)
 #   --no-restart  don't restart SteamVR; the new build loads on its next start
 #
-# Installing again replaces the previous one-off install; settings and logs
-# (~/.config/babble-frame-runtime, ~/.local/state/babble-frame-runtime) are
-# kept. The folder is registered with SteamVR by the build's own babble-setup,
+# Installing again replaces the previous one-off install, which stays next to it
+# as babble.previous: the driver goes back to it if the new build cannot run.
+# Settings and logs (~/.config/babble-frame-runtime,
+# ~/.local/state/babble-frame-runtime) are kept. The folder is registered with SteamVR by the build's own babble-setup,
 # which also drops any other Babble driver registration (a Steam install or a
 # dev build), so only this one loads. uninstall.sh is copied next to the
 # install (~/.local/share/babble-frame-runtime/uninstall.sh) to undo it.
@@ -27,7 +28,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dir) dir="${2:?--dir needs a value}"; shift 2 ;;
     --no-restart) restart=false; shift ;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     *) [[ -z "$tarball" ]] || { echo "only one tarball, please" >&2; exit 2; }; tarball="$1"; shift ;;
   esac
@@ -46,7 +47,17 @@ mkdir -p "$parent"
 
 # Unpack in the parent of the target, so that the swap is a rename on one filesystem.
 tmp="$(mktemp -d "${parent}/.babble-install.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
+previous="$dir.previous"
+swapping=false
+# Put the old build back if the script stops before the new one is in place and registered.
+finish() {
+  if $swapping && [[ -e "$previous" ]]; then
+    [[ ! -e "$dir" ]] || mv "$dir" "$tmp/failed"
+    mv "$previous" "$dir" && echo "the new build was not installed; the old build is back in $dir" >&2
+  fi
+  rm -rf "$tmp"
+}
+trap finish EXIT
 if [[ -n "$tarball" ]]; then
   echo "unpacking $(basename "$tarball")"
   tar -xf "$tarball" -C "$tmp" babble
@@ -63,8 +74,11 @@ done
 echo "install.sh" > "$new/.install-source"
 
 # Swap the folders quickly because the driver shim thinks that a missing folder is an uninstall.
+sync -f "$new"
 if [[ -e "$dir" ]]; then
-  mv "$dir" "$tmp/old"
+  rm -rf "$previous" "$dir.failed"
+  swapping=true
+  mv "$dir" "$previous"
   mv "$new" "$dir"
   echo "replaced the install in $dir"
 else
@@ -73,6 +87,7 @@ else
 fi
 
 "$dir/bin/linuxarm64/babble-setup" --no-restart
+swapping=false
 
 # Keep a copy of the uninstaller with the install, so that you can delete the unpacked tarball.
 uninstall="$parent/uninstall.sh"
