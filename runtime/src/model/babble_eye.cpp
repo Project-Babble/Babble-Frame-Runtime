@@ -6,6 +6,7 @@
 #include "platform/eye_server_client.h"
 
 #include <algorithm>
+#include <cinttypes>
 #include <cmath>
 
 namespace {
@@ -35,6 +36,31 @@ bool BabbleEye::init() {
     const std::string p = "pipe." + name_ + ".";
     deps_.stats.add(p + "pupil_preprocess", &pupil_preprocess_);
     deps_.stats.add(p + "pupil_inference", &pupil_inference_);
+    deps_.stats.add(p + "cpu_kit", &cpu_kit_);
+    if (const auto d = cfg_.value("dsp", nlohmann::json::object()); d.contains("enabled")) {
+        dsp_on_ = d.value("enabled", false);
+        const std::string socket = d.value("socket", "/run/babble-eye/ring.sock");
+        DspPolicy::Params pp;
+        auto ms = [&](const char *key, uint64_t ns) { return uint64_t(d.value(key, ns / 1e6) * 1e6); };
+        pp.retry_ns = ms("retry_ms", pp.retry_ns);
+        pp.stall_ns = ms("stall_ms", pp.stall_ns);
+        pp.probe_after_ns = ms("probe_after_ms", pp.probe_after_ns);
+        pp.reopen_ns = ms("reopen_ms", pp.reopen_ns);
+        pp.margin_ns = ms("margin_ms", pp.margin_ns);
+        pp.max_wait_ns = ms("max_wait_ms", pp.max_wait_ns);
+        pp.recover_pairs = d.value("recover_pairs", pp.recover_pairs);
+        const uint64_t id = dsp_eye_model_id(model_path("model"), model_path("pupil_model"), kit_->crop_px());
+        if (kit_->has_history())
+            dsp_block_ = "The DSP cannot run an eye model with a history.";
+        else if (kit_->res() != 96 || !kit_->has_squint() || !id)
+            dsp_block_ = "The DSP cannot run this eye model.";
+        dsp_ = std::make_unique<DspRunner>(std::make_unique<DspEye>(id), socket, pp,
+                                           DspRunner::Clock{mono_ns, [](uint64_t ns) { sleep_ns(ns); }}, name_);
+        dsp_->add_stats(deps_.stats, p);
+        if (dsp_on_)
+            LOG.info("pipeline %s: eye model %016" PRIx64 " on the DSP through %s if its guest is there, else on the "
+                     "CPU%s%s", name_.c_str(), id, socket.c_str(), dsp_block_ ? ": " : "", dsp_block_ ? dsp_block_ : "");
+    }
 
     const double hz = cfg_.value("update_hz", 90.0);
     tuned_ = eye::RateScale{hz, hz};
@@ -169,6 +195,11 @@ bool BabbleEye::set_option(const std::string &key, const nlohmann::json &value) 
             LOG.info("pipeline %s: %s %s", name_.c_str(), key.c_str(), value.get<bool>() ? "on" : "off");
         return true;
     }
+    if (key == "dsp/enabled" && dsp_ && value.is_boolean()) {
+        if (value.get<bool>() != dsp_on_.exchange(value.get<bool>()))
+            LOG.info("pipeline %s: eye kit on the DSP %s", name_.c_str(), value.get<bool>() ? "on" : "off");
+        return true;
+    }
     if (key != "openness_source" || !value.is_string() || (value != "model" && value != "native"))
         return false;
     const bool native = value == "native";
@@ -248,8 +279,23 @@ void BabbleEye::process(const StereoFrame &sf) {
     EyeKit::Timing kt;
     const uint64_t t0 = mono_ns();
     const auto views = canonical(sf);
-    if (!kit_->run(views, kr, sf.capture_ns, &kt))
-        return;
+    const uint64_t period = sf.period_ns ? sf.period_ns : uint64_t(1e9 / std::max(update_rate_.hz(), 15.0));
+    // The wait counts from the time when BFR saw the frames, because the camera timestamp is some milliseconds older.
+    const uint64_t seen = std::max(sf.left->arrival_ns, sf.right->arrival_ns);
+    // The guest reads two 400x400 crops, so any other crop runs on the CPU.
+    const bool fits = views[0].width == 400 && views[0].height == 400 && views[1].width == 400 && views[1].height == 400;
+    const bool dsp = dsp_ && dsp_on_ && !dsp_block_ && fits;
+    if (dsp_ && !dsp)
+        dsp_->turn_off(!dsp_on_ ? "The DSP is turned off." : dsp_block_ ? dsp_block_ : "The DSP needs a 400x400 eye crop.");
+    if (!dsp || !dsp_->run(views, seen ? std::min(seen, t0) : t0, period, kr, kt)) {
+        const uint64_t c0 = mono_ns();
+        if (!kit_->run(views, kr, sf.capture_ns, &kt))
+            return;
+        const uint64_t cpu = mono_ns() - c0;
+        cpu_kit_.add(cpu);
+        if (dsp)
+            dsp_->cpu_ran(cpu);
+    }
     preprocess_.add(mono_ns() - t0 - kt.infer1 - kt.prep2 - kt.infer2);   // The flip and the stage 1 resize.
     inference_.add(kt.infer1);
     pupil_preprocess_.add(kt.prep2);

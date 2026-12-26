@@ -152,6 +152,7 @@
       "kit_widen_gain": 0.8,
       "kit_squint_gain": 1.0,
       "squint_min_s": 0,
+      "dsp": { "enabled": false, "socket": "/run/babble-eye/ring.sock", "retry_ms": 1000, "stall_ms": 250, "probe_after_ms": 1000, "reopen_ms": 3000, "recover_pairs": 3, "margin_ms": 1, "max_wait_ms": 30 },
       "openness_source": "model",
       "update_hz": 90,
       "pupil_gain": 2.0,

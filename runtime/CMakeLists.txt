@@ -57,6 +57,7 @@ add_library(babble_core STATIC
     src/model/null_pipeline.cpp
     src/model/babble_eye.cpp
     src/model/eye_kit.cpp
+    src/model/dsp_eye.cpp
     src/model/babble_mono_face.cpp
     src/model/postprocess/face_post.cpp
     src/model/postprocess/one_euro.cpp
@@ -168,6 +169,7 @@ if(BABBLE_TESTS)
         tests/test_mailbox.cpp
         tests/test_rate_limiter.cpp
         tests/test_dsp_layout.cpp
+        tests/test_dsp_eye.cpp
         tests/test_config.cpp
         tests/test_tracking_source.cpp
         tests/test_sinks.cpp

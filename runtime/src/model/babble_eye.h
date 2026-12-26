@@ -1,5 +1,6 @@
 #pragma once
 
+#include "model/dsp_eye.h"
 #include "model/eye_kit.h"
 #include "model/pipeline.h"
 #include "model/postprocess/eye_post.h"
@@ -31,6 +32,11 @@ private:
     std::array<img::View, 2> canonical(const StereoFrame &sf);
 
     std::unique_ptr<EyeKit> kit_;
+    // Optional eye kit on the DSP, with the CPU as the fallback.
+    std::unique_ptr<DspRunner> dsp_;
+    std::atomic<bool> dsp_on_{false};
+    const char *dsp_block_ = nullptr;   // This tells why the DSP can never run this eye model, or is null.
+    LatencyStat cpu_kit_;
     double widen_gain_ = 0.8;   // Widen is the eye kit Widen head / this gain, if the kit has the head and it is > 0.
     double squint_gain_ = 1.0;  // Squint is the eye kit EyeSquint head / this gain, if the kit has the head.
     std::array<eye::WindowMin, 2> squint_min_{};   // These drop the short Squint spike of a blink.
