@@ -161,6 +161,7 @@ private:
     std::deque<double> recent_;           // The maximum length is 8.
     std::deque<double> base_buf_;         // The maximum length is base_window.
     size_t base_window_, base_min_;
+    size_t base_age_ = 0;                 // The number of samples since the last baseline.
     std::optional<double> target_, disp_, base_;
 };
 

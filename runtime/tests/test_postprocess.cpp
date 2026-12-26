@@ -108,6 +108,21 @@ TEST_CASE("eye lid calibration and pupil gating match eye_osc_pc.py") {
     }
 }
 
+TEST_CASE("the pupil baseline follows a new light level at each window size") {
+    for (size_t window : {4316, 4320, 5400}) {   // The first window is 60 s at 71.93 Hz.
+        CAPTURE(window);
+        eye::PupilTracker t(0.4, 0.1, 9, std::nullopt, 0.06, window, 90);
+        for (size_t i = 0; i < window + 100; i++)
+            t.update(1.0, 3.0);
+        REQUIRE(t.base());
+        CHECK(*t.base() == doctest::Approx(3.0));
+        for (size_t i = 0; i < window; i++)
+            t.update(1.0, 4.5);
+        CHECK(*t.base() == doctest::Approx(4.5));
+        CHECK(*eye::dilation(t.update(1.0, 4.5), 2.0) == doctest::Approx(0.5));
+    }
+}
+
 TEST_CASE("one_euro_params: settings, true for the defaults, false for none") {
     const OneEuroParams d{1.0, 2.0, 3.0};
     CHECK(one_euro_params(json{{"beta", 7.5}}, d) == OneEuroParams{1.0, 7.5, 3.0});

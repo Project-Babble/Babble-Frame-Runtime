@@ -208,8 +208,11 @@ PupilTracker::Result PupilTracker::update(double openness, std::optional<double>
             if (base_buf_.size() > base_window_)
                 base_buf_.pop_front();
             target_ = px;
-            if (base_buf_.size() >= base_min_ && (base_buf_.size() % 10 == 0 || !base_))
+            base_age_++;
+            if (base_buf_.size() >= base_min_ && (base_age_ >= 10 || !base_)) {
                 base_ = median(std::vector<double>(base_buf_.begin(), base_buf_.end()));
+                base_age_ = 0;
+            }
         }
     } else {   // Hold a recent value while the lid is shut.
         if (held_n_ == 0 && !recent_.empty())
