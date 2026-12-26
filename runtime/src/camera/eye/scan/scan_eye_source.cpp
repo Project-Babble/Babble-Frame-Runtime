@@ -46,11 +46,14 @@ ScanEyeSource::ScanEyeSource(const nlohmann::json &cfg, SourceDeps deps)
     copy_len_ = kHeaderBytes + kFrameBytes;
     for (int s = 0; s < 2; s++) {
         const nlohmann::json a = crops.value(keys[s], full);
-        Crop c;
+        int64_t v[4] = {0, 0, 0, 0};
         if (a.is_array() && a.size() == 4)
-            c = {a[0].get<uint32_t>(), a[1].get<uint32_t>(), a[2].get<uint32_t>(), a[3].get<uint32_t>()};
-        crop_[s] = c;
-        const bool ok = c.w > 0 && c.h > 0 && c.x + c.w <= kWidth && c.y + c.h <= kHeight;
+            for (size_t i = 0; i < 4; i++)
+                v[i] = a[i].is_number() ? int64_t(std::clamp(a[i].get<double>(), -1.0, 1e6)) : -1;
+        const auto [y, x, h, w] = v;
+        const bool ok = y >= 0 && x >= 0 && h > 0 && w > 0 && x + w <= int64_t(kWidth) && y + h <= int64_t(kHeight);
+        if (ok)
+            crop_[s] = {uint32_t(y), uint32_t(x), uint32_t(h), uint32_t(w)};
         if (!ok && state_ != State::Disabled) {
             last_error_ = std::string("eye crop ") + keys[s] + " is outside the frame";
             LOG.error("%s: %s", name_.c_str(), last_error_.c_str());

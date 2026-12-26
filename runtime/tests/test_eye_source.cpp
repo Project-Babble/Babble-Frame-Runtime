@@ -98,3 +98,12 @@ TEST_CASE("eye source: a crop takes its part of the picture") {
     CHECK(r.torn == 0);
     CHECK(r.crossed == 0);
 }
+
+TEST_CASE("eye source: refuses a crop that is not in the picture") {
+    for (const json &crop : {json{0, -8, 400, 400}, json{-1, 0, 400, 400}, json{0, 4294967288u, 400, 400},
+                             json{0, 0, 0, 400}, json{1, 0, 400, 400}, json{"0", 0, 400, 400}, json{0, 0, 400}}) {
+        Reader r(service_name(), {{"crop", {{"left", crop}}}});
+        CHECK(r.src->activity() == SourceActivity::Fault);
+        CHECK(r.src->last_error() == "eye crop left is outside the frame");
+    }
+}
