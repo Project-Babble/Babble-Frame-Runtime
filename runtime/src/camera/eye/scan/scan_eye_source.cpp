@@ -159,6 +159,7 @@ void ScanEyeSource::start() {
     stop_ = false;
     failed_ = false;
     got_pair_ = false;
+    closed_ = false;
     phase_ = Phase::Connecting;
     waited_ = false;
     search_wait_ns_ = next_backoff();
@@ -174,6 +175,15 @@ void ScanEyeSource::fail(const std::string &why) {
     std::lock_guard lock(error_mutex_);
     thread_error_ = why;
     failed_ = true;
+}
+
+bool ScanEyeSource::connection_lost() {
+    client_.drain();
+    if (client_.alive())
+        return false;
+    closed_ = true;
+    fail("dsp_service closed the connection");
+    return true;
 }
 
 std::string ScanEyeSource::thread_error() {
@@ -319,11 +329,8 @@ bool ScanEyeSource::search(Ring *ring) {
         }
         if (stop_)
             break;
-        client_.drain();
-        if (!client_.alive()) {
-            fail("dsp_service closed the connection");
+        if (connection_lost())
             return false;
-        }
         arena_.note_block_changes();
         Look look;
         const bool found = discover(arena_, clock, log_line, &look, ring);
@@ -353,6 +360,8 @@ bool ScanEyeSource::search(Ring *ring) {
     LOG.info("eye: no frame ring; next search in %llus", (unsigned long long)(search_wait_ns_ / 1000000000ull));
     for (const uint64_t end = mono_ns() + search_wait_ns_; !stop_ && mono_ns() < end;) {
         sleep_ns(100000000ull);
+        if (connection_lost())
+            return false;
         if (known())
             return true;
     }
@@ -575,10 +584,8 @@ void ScanEyeSource::run() {
             return;
         restarts_.add();
         camera_fps_ = 0;
-        if (!client_.alive()) {
-            fail("dsp_service closed the connection");
+        if (connection_lost())
             return;
-        }
     }
 }
 
@@ -611,7 +618,7 @@ void ScanEyeSource::tick(uint64_t now) {
             last_error_ = thread_error();
             stop(last_error_.c_str());
             restarts_.add();
-            backoff_ns_ = next_backoff();
+            backoff_ns_ = closed_ ? backoff_min_ns_ : next_backoff();   // The service is probably back soon.
             retry_at_ns_ = waited_ ? now : now + backoff_ns_;
             state_ = State::Backoff;
         } else if (phase_ == Phase::Waiting) {

@@ -62,6 +62,7 @@ private:
     void run();
     bool connect();
     void fail(const std::string &why);
+    bool connection_lost();
     std::string thread_error();
     bool search(eyescan::Ring *ring);
     bool known_place(eyescan::ScanClock &clock, eyescan::Ring *ring, std::string *why);
@@ -96,6 +97,7 @@ private:
     std::atomic<bool> failed_{false};
     std::atomic<bool> got_pair_{false};   // The thread gave a pair since the last tick.
     std::atomic<bool> waited_{false};     // The thread already waited before it failed, so start it again at once.
+    std::atomic<bool> closed_{false};     // The service closed the connection.
     std::mutex error_mutex_;
     std::string thread_error_;            // Lock error_mutex_ before you use it.
     uint64_t search_wait_ns_ = 0;         // The time between two searches, which the thread uses while it runs.

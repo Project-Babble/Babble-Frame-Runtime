@@ -288,3 +288,17 @@ TEST_CASE("eye source: connects again when the service starts again") {
     REQUIRE(sim->start());
     CHECK(r.run_pairs(10, 4));
 }
+
+TEST_CASE("eye source: sees that the service closed the connection while it waits for the next search") {
+    const std::string name = service_name();
+    auto sim = std::make_unique<EyeServiceSim>(name);
+    sim->running[0] = sim->running[1] = false;
+    REQUIRE(sim->start());
+    Reader r(name, {{"search_timeout_s", 0}, {"reopen_backoff_ms", {{"min", 200}, {"max", 60000}}}});
+    // The waits grow to several seconds.
+    REQUIRE(r.run(30, [&] { return r.stat()["eye.searches"] >= 5; }));
+    REQUIRE(r.run(5, [&] { return std::string(r.src->state_name()) == "Backoff"; }));
+    sim = std::make_unique<EyeServiceSim>(name);
+    REQUIRE(sim->start());
+    CHECK(r.run_pairs(10, 1.5));
+}
