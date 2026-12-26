@@ -119,6 +119,7 @@ private:
     uint8_t *base_ = nullptr;
     std::string last_problem_;
     bool announced_ = false;
+    bool lock_failed_ = false;   // The last read_one() did not get the mutex.
     uint64_t seq_ = 0;
     int dominant_eye_ = -1;   // The last value of the setting that decoded, which only the reader thread uses.
 

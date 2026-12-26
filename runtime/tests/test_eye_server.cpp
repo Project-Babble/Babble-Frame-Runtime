@@ -4,6 +4,7 @@
 #include "platform/eye_server_client.h"
 
 #include <atomic>
+#include <cerrno>
 #include <climits>
 #include <cstring>
 #include <filesystem>
@@ -147,6 +148,24 @@ TEST_CASE("the client follows the service's protocol and publishes samples") {
     CHECK(s->openness[1] == 0.75f);
     CHECK(svc.requested() == 1);   // The client asked the service for records.
     c.stop();
+}
+
+TEST_CASE("a broken service mutex does not keep the reader busy") {
+    FakeService svc(5);
+    // The owner died, and the next owner did not repair the mutex.
+    std::thread([&] { pthread_mutex_lock(svc.mutex()); }).join();
+    CHECK(pthread_mutex_lock(svc.mutex()) == EOWNERDEAD);
+    pthread_mutex_unlock(svc.mutex());
+    REQUIRE(pthread_mutex_lock(svc.mutex()) == ENOTRECOVERABLE);
+    EyeServerClient c;
+    c.want(EyeServerClient::Gaze, true);
+    timespec a{}, b{};
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &a);
+    c.start(ThreadSpec{"t-eyesrv", {}, 0}, {svc.path}, nullptr);
+    sleep_ns(400000000);
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &b);
+    c.stop();
+    CHECK(timespec_ns(b) - timespec_ns(a) < 100000000);
 }
 
 TEST_CASE("the recorder consumer gets every published sample through the listener") {

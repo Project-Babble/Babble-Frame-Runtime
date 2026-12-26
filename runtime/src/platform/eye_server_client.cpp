@@ -207,8 +207,10 @@ void EyeServerClient::close_map() {
 
 bool EyeServerClient::read_one() {
     uint32_t *seq_word = shm_word(base_, kSequenceOffset);
-    if (!lock(base_))
+    if (!lock(base_)) {
+        lock_failed_ = true;
         return false;
+    }
     const uint32_t seq = __atomic_load_n(seq_word, __ATOMIC_ACQUIRE);
     __atomic_store_n(shm_word(base_, kRequestedOffset), 1u, __ATOMIC_RELEASE);
     pthread_mutex_unlock(shm_mutex(base_));
@@ -219,8 +221,10 @@ bool EyeServerClient::read_one() {
         timeouts_.add();
 
     uint8_t rec[kRecordBytes], dom[2][kDominantEyeBytes];
-    if (!lock(base_))
+    if (!lock(base_)) {
+        lock_failed_ = true;
         return false;
+    }
     const bool fresh = __atomic_load_n(seq_word, __ATOMIC_ACQUIRE) != seq;
     if (fresh) {
         memcpy(rec, base_ + record_offset_, kRecordBytes);
@@ -276,6 +280,12 @@ void EyeServerClient::run() {
         }
         if (read_one()) {
             last_sample = mono_ns();
+        } else if (lock_failed_) {
+            // A broken mutex fails at once each time, so wait before the file is mapped again.
+            lock_failed_ = false;
+            reopens_.add();
+            close_map();
+            next_open = mono_ns() + kRetryNs;
         } else if (mono_ns() - last_sample > kReopenAfterNs) {
             // Map the file again because a SteamVR restart can make the service create a new file.
             reopens_.add();
