@@ -396,6 +396,26 @@ TEST_CASE("uploader: package, encrypt and PUT a consented session; resume after 
     fs::remove_all(caps);
 }
 
+TEST_CASE("uploader: an error answer that is not valid text only fails the session") {
+    const fs::path caps = fs::temp_directory_path() / ("babble_upload_text_" + std::to_string(getpid()));
+    fs::remove_all(caps);
+    write(caps / "s1" / "session.json", R"({"status":"complete","consent":{"version":"t","accepted_ns":1}})");
+    write(caps / "s1" / "upload.json", R"({"object":"o"})");
+    write(caps / "s1" / "package.tar", "t");
+    write(caps / "s1" / "package.tar.bin", "t");
+    const json cfg = {{"endpoint", "http://bucket.test"}, {"bucket", "b"}, {"access_key", "a"}, {"secret_key", "s"},
+                      {"public_key", "BEGIN PUBLIC KEY"}, {"min_free_gb", 0}};
+    Uploader up(cfg, caps, json::object(), [] { return false; }, [](const Uploader::Http &, const Uploader::Progress &) {
+        return Uploader::Response{403, "\xff denied " + std::string(286, 'x') + "\u00e9\u00e9\u00e9", ""};   // The cut is in a character.
+    });
+    REQUIRE(up.queue("s1").ok);
+    up.start();
+    CHECK(wait_for([&] { return up.snapshot().last_error.find("denied") != std::string::npos; }));
+    CHECK_NOTHROW(json(up.snapshot().last_error).dump());
+    CHECK(json::parse(slurp(caps / "s1" / "upload.json"))["state"] == "failed");
+    fs::remove_all(caps);
+}
+
 TEST_CASE("uploader: a session waits when the encrypted copy does not fit on the disk") {
     const fs::path caps = fs::temp_directory_path() / ("babble_upload_disk_" + std::to_string(getpid()));
     fs::remove_all(caps);

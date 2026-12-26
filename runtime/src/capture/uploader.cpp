@@ -38,6 +38,11 @@ json read_json(const fs::path &p) {
     return j.is_discarded() ? json() : j;
 }
 
+// Replaces the bytes that are not valid UTF-8, because json::dump() throws on them.
+std::string clean_text(const std::string &s) {
+    return json::parse(json(s).dump(-1, ' ', false, json::error_handler_t::replace)).get<std::string>();
+}
+
 bool write_json(const fs::path &p, const json &j) {
     const fs::path tmp = p.string() + ".tmp";
     {
@@ -300,7 +305,8 @@ bool Uploader::upload_one(const fs::path &sdir) {
     const std::string session = sdir.filename().string();
     json u = read_json(sdir / "upload.json");
     const json s = read_json(sdir / "session.json");
-    auto fatal = [&](const std::string &why) {
+    auto fatal = [&](const std::string &text) {
+        const std::string why = clean_text(text);
         LOG.error("upload: session %s failed: %s", session.c_str(), why.c_str());
         u["state"] = "failed";
         u["error"] = why;
@@ -309,7 +315,8 @@ bool Uploader::upload_one(const fs::path &sdir) {
         snap_.last_error = session + ": " + why;
         return true;   // The uploader is finished with this session.
     };
-    auto retry = [&](const std::string &why) {
+    auto retry = [&](const std::string &text) {
+        const std::string why = clean_text(text);
         LOG.warn("upload: session %s: %s; retrying later", session.c_str(), why.c_str());
         std::lock_guard<std::mutex> lock(snap_mutex_);
         snap_.last_error = session + ": " + why;
