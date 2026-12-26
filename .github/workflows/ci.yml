@@ -1,6 +1,6 @@
 name: CI
 
-# This workflow makes sure that the runtime, the driver shim and the unit tests compile in the dev and release profiles.
+# This workflow makes sure that the runtime and the driver shim compile and that the unit tests pass in both profiles.
 
 on:
   push:
@@ -27,11 +27,17 @@ jobs:
         with:
           # Get only the direct submodules because tools/build_executorch.sh gets the nested dependencies.
           submodules: true
+          # The model tests need the real model files.
+          lfs: true
 
       - name: Build
         uses: ./.github/actions/build-runtime
         with:
           profile: ${{ matrix.profile }}
+
+      - name: Run the unit tests
+        timeout-minutes: 10
+        run: build/runtime/babble_tests
 
       - name: Upload binaries
         uses: actions/upload-artifact@v4
