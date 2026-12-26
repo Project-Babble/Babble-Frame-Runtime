@@ -278,6 +278,24 @@ TEST_CASE("values of the wrong type are reset to the default and reported") {
     CHECK(cfg["extra"] == 1);
 }
 
+TEST_CASE("the loader resets a value of the wrong type in config.json") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("babble_cfg_type_" + std::to_string(getpid()));
+    fs::create_directories(dir);
+    const fs::path user = dir / "config.json";
+    std::ofstream(user) << R"({"sources": {"eye": {"poll_interval_us": "fast"}, "face": {"vendor": 12346}},
+                               "update": {"prereleases": true}, "steamvr": 5})";
+    ConfigLoad cl = load_config(user, dir / "none.json");
+    REQUIRE(cl.user_loaded);
+    CHECK(cl.type_fixes == std::vector<std::string>{"/sources/eye/poll_interval_us: string, expected number",
+                                                    "/steamvr: number, expected object"});
+    CHECK(cl.config["sources"]["eye"]["poll_interval_us"] == 400);
+    CHECK(cl.config["steamvr"].is_object());
+    CHECK(cl.config["sources"]["face"]["vendor"] == 12346);   // These two options can have more than one type.
+    CHECK(cl.config["update"]["prereleases"] == true);
+    fs::remove_all(dir);
+}
+
 TEST_CASE("section() reads a config section without inserting it") {
     const json cfg = {{"arbiter", {{"root", "/etc"}}}, {"broken", 5}};
     CHECK(section(cfg, "arbiter").value("root", "") == "/etc");

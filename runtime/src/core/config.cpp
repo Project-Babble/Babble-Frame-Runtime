@@ -48,7 +48,13 @@ const char *kind(const json &j) {
 }
 
 // These options can have more than one type, for example "ipd" can be "auto" or a value in metres.
-bool flexible(const std::string &key) { return key == "ipd" || key == "one_euro" || key == "pupil_one_euro_mm"; }
+bool flexible(const std::string &key) {
+    for (const char *k : {"ipd", "one_euro", "pupil_one_euro_mm", "prereleases", "vendor", "product", "controls_on_start",
+                          "strobe"})
+        if (key == k)
+            return true;
+    return false;
+}
 
 void fix_types_at(json &cfg, const json &defaults, const std::string &path, std::vector<std::string> &fixed) {
     for (auto it = defaults.begin(); it != defaults.end(); ++it) {
@@ -223,7 +229,7 @@ ConfigLoad load_config(const std::optional<std::filesystem::path> &user_file_ove
         LOG.error("built-in defaults.json is invalid: %s", err.c_str());
         out.config = json::object();
     } else {
-        out.config = std::move(*defaults);
+        out.config = *defaults;   // The type check below also uses the defaults.
     }
 
     out.user_file = user_file_override ? *user_file_override : paths::config_dir() / "config.json";
