@@ -104,6 +104,30 @@ TEST_CASE("a pipeline goes neutral when its source stops, but not at a slow came
     p.stop();
 }
 
+TEST_CASE("a pipeline that is off does not publish again when its source stops") {
+    const nlohmann::json threads = nlohmann::json::object();
+    ExpressionState state;
+    StatsRegistry stats;
+    LatestSlot<StereoFrame> slots[2];
+    auto deps = [&](const char *name, int i) {
+        return PipelineDeps{name, threads, [&, i](const std::string &) { return &slots[i]; }, state, stats, {}, {}};
+    };
+    // The two mouth pipelines write the same signal, and the user changes from the first to the second.
+    ProbePipeline first({{"from", "a"}}, deps("first", 0)), second({{"from", "b"}}, deps("second", 1));
+    REQUIRE(first.init());
+    REQUIRE(second.init());
+    first.start();
+    StereoFrame f;
+    f.capture_ns = mono_ns();
+    slots[0].put(std::move(f));
+    sleep_ns(100000000);
+    first.set_tracking(false);
+    second.emit(0.6f);
+    sleep_ns(1500000000);
+    CHECK(state.snapshot().signals[second.id].value == doctest::Approx(0.6f));
+    first.stop();
+}
+
 #if BABBLE_FRUNK_MOUTH
 TEST_CASE("mouth preprocessing takes frames larger than the default 400x400") {
     const nlohmann::json threads = nlohmann::json::object();

@@ -83,8 +83,8 @@ void PipelineBase::hold(Hold reason, bool on) {
     const uint8_t before = held_;
     held_ = on ? uint8_t(held_ | reason) : uint8_t(held_ & ~reason);
     if (on && !(before & reason)) {
-        const auto values = neutral(mono_ns());
-        if (!values.empty())
+        // During another hold the values are neutral already, and another pipeline can write the same names now.
+        if (const auto values = neutral(mono_ns()); !before && !values.empty())
             deps_.state.update(values);
         if (reason != kNoFrames)   // The same person still wears the headset, so keep the calibration.
             reset_session();
