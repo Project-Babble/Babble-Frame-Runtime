@@ -3,6 +3,7 @@
 #include "platform/curl.h"
 #include "platform/process.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +21,13 @@ TEST_CASE("process: run captures output and the exit code") {
     CHECK(err == "oops\n");
     CHECK(Process::run({"/nonexistent/thing"}, &out, &err, 1000) == -1);
     CHECK(Process::run({"sleep", "5"}, nullptr, nullptr, 200) == -1);   // The process timed out and was killed.
+}
+
+TEST_CASE("process: run stops the child when it is cancelled") {
+    const auto t0 = std::chrono::steady_clock::now();
+    int calls = 0;
+    CHECK(Process::run({"sleep", "20"}, nullptr, nullptr, 20000, 1024, [&] { return ++calls > 3; }) == -1);
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
 }
 
 TEST_CASE("process: stdin pipe, environment and PATH lookup") {

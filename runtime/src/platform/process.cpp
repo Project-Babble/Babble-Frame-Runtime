@@ -297,7 +297,7 @@ void Process::terminate(int grace_ms) {
 }
 
 int Process::run(const std::vector<std::string> &argv, std::string *out, std::string *err_out, int timeout_ms,
-                 size_t max_out) {
+                 size_t max_out, const std::function<bool()> &cancelled) {
     Process p;
     Options o;
     o.stdout_pipe = out != nullptr;
@@ -317,7 +317,7 @@ int Process::run(const std::vector<std::string> &argv, std::string *out, std::st
         if (p.err_ >= 0)
             fds[n++] = {p.err_, POLLIN, 0};
         const uint64_t now = mono_ns();
-        if (now >= deadline) {
+        if (now >= deadline || (cancelled && cancelled())) {
             p.terminate(500);
             return -1;
         }

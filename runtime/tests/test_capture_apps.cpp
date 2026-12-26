@@ -274,6 +274,16 @@ TEST_CASE("uploader: the envelope opens with the private key") {
         CHECK(open_envelope(dir / "out", dir / "priv.pem", dir) == data);
     }
     std::string err;
+    // This fake openssl never finishes the encryption.
+    write(dir / "slow", "#!/bin/sh\nif [ \"$1\" = pkeyutl ]; then cat > /dev/null; echo key; else exec sleep 30; fi\n");
+    chmod((dir / "slow").c_str(), 0755);
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK_FALSE(Uploader::make_envelope(dir / "in", dir / "bad", dir / "pub.pem", &err, (dir / "slow").string(),
+                                        [] { return true; }));
+    CHECK(err == "cancelled");
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(10));
+    CHECK_FALSE(fs::exists(dir / "bad.part"));
+    CHECK_FALSE(Sha256::file_hex(dir / "in", [] { return true; }));
     CHECK_FALSE(Uploader::make_envelope(dir / "in", dir / "bad", dir / "missing.pem", &err));
     CHECK_FALSE(fs::exists(dir / "bad"));
     fs::remove_all(dir);

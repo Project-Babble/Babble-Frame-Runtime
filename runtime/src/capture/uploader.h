@@ -62,7 +62,7 @@ public:
     // Encrypts `in` into `out` for the holder of the private key that matches the public_key_pem file.
     static bool make_envelope(const std::filesystem::path &in, const std::filesystem::path &out,
                               const std::filesystem::path &public_key_pem, std::string *err,
-                              const std::string &openssl = "openssl");
+                              const std::string &openssl = "openssl", const std::function<bool()> &cancelled = {});
 
     static Response curl_transport(const Http &req, const Progress &progress);
 

@@ -291,7 +291,9 @@ PackageResult make_package(const fs::path &sdir, const PackagerOptions &o) {
     std::sort(names.begin(), names.end());
     json files = json::array();
     for (const auto &name : names) {
-        const auto h = Sha256::file_hex(pdir / name);
+        const auto h = Sha256::file_hex(pdir / name, o.cancelled);
+        if (!h && o.cancelled && o.cancelled())
+            return fail("cancelled", true);
         if (!h)
             return fail("cannot read " + name);
         files.push_back({{"name", name}, {"bytes", fs::file_size(pdir / name, ec)}, {"sha256", *h}});
@@ -320,8 +322,8 @@ PackageResult make_package(const fs::path &sdir, const PackagerOptions &o) {
                                       "session.json"};
     targv.insert(targv.end(), names.begin(), names.end());
     std::string tout, terr;
-    if (Process::run(targv, &tout, &terr, 600000) != 0)
-        return fail("tar failed: " + terr);
+    if (Process::run(targv, &tout, &terr, 600000, 16u << 20, o.cancelled) != 0)
+        return o.cancelled && o.cancelled() ? fail("cancelled", true) : fail("tar failed: " + terr);
     fs::rename(part, tar, ec);
     if (ec)
         return fail("cannot rename the package: " + ec.message());

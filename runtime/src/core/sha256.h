@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -19,8 +20,9 @@ public:
     std::string finish_hex();
 
     static std::string hex(std::string_view data);
-    // Returns the digest of the file as lowercase hex, or nullopt if the file is not readable.
-    static std::optional<std::string> file_hex(const std::filesystem::path &path);
+    // Returns the digest of the file as lowercase hex, or nullopt if the file is not readable or cancelled() is true.
+    static std::optional<std::string> file_hex(const std::filesystem::path &path,
+                                               const std::function<bool()> &cancelled = {});
 
 private:
     void block(const uint8_t *p);

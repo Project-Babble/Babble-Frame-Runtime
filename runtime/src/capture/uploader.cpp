@@ -136,7 +136,7 @@ std::string Uploader::object_name(const std::string &contributor, const std::str
 }
 
 bool Uploader::make_envelope(const fs::path &in, const fs::path &out, const fs::path &pem, std::string *err,
-                             const std::string &openssl) {
+                             const std::string &openssl, const std::function<bool()> &cancelled) {
     auto fail = [&](const std::string &why) {
         if (err)
             *err = why;
@@ -204,7 +204,13 @@ bool Uploader::make_envelope(const fs::path &in, const fs::path &out, const fs::
                    eo, &perr))
         return fail(openssl + ": " + perr);
     memset(secret, 0, sizeof(secret));
-    if (!enc.wait(600000) || enc.exit_code().value_or(-1) != 0)
+    const uint64_t deadline = mono_ns() + 600000000000ull;
+    while (!enc.wait(100) && mono_ns() < deadline)
+        if (cancelled && cancelled()) {
+            enc.terminate(500);
+            return fail("cancelled");
+        }
+    if (enc.running() || enc.exit_code().value_or(-1) != 0)
         return fail("encrypting failed: " + trim(enc.read_stderr()));
     std::error_code ec;
     const uint64_t in_bytes = fs::file_size(in, ec), want = 4 + wrapped.size() + 16 + (in_bytes / 16 + 1) * 16;
@@ -310,6 +316,7 @@ bool Uploader::upload_one(const fs::path &sdir) {
         std::lock_guard<std::mutex> lock(mutex_);
         return !stop_;
     };
+    const auto cancelled = [&] { return !keep_going() || (paused_ && paused_()); };
     u["state"] = "uploading";
     const fs::path tar = sdir / "package.tar", bin = sdir / "package.tar.bin";
     std::error_code ec;
@@ -317,7 +324,7 @@ bool Uploader::upload_one(const fs::path &sdir) {
     if (!fs::exists(tar, ec)) {
         stage("packaging");
         PackagerOptions po = package_options_;
-        po.cancelled = [&] { return !keep_going() || (paused_ && paused_()); };
+        po.cancelled = cancelled;
         po.progress = [this](double p) { set_stage("packaging", float(p)); };
         PackageResult pr;
         std::thread t = start_thread(package_spec_, [&] { pr = packager_(sdir, po); });
@@ -334,7 +341,7 @@ bool Uploader::upload_one(const fs::path &sdir) {
         const fs::path pem = sdir / ".upload-key.pem";
         std::ofstream(pem) << public_key_ << (public_key_.ends_with('\n') ? "" : "\n");
         std::string err;
-        const bool sealed = make_envelope(tar, bin, pem, &err);
+        const bool sealed = make_envelope(tar, bin, pem, &err, "openssl", cancelled);
         fs::remove(pem, ec);
         if (!sealed)
             return retry("encrypting: " + err);

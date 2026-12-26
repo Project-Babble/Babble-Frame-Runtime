@@ -113,16 +113,20 @@ std::string Sha256::hex(std::string_view data) {
     return h.finish_hex();
 }
 
-std::optional<std::string> Sha256::file_hex(const std::filesystem::path &path) {
+std::optional<std::string> Sha256::file_hex(const std::filesystem::path &path,
+                                            const std::function<bool()> &cancelled) {
     FILE *f = fopen(path.c_str(), "rb");
     if (!f)
         return std::nullopt;
     Sha256 h;
     static thread_local char buf[1 << 16];
     size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+    bool stop = false;
+    for (int i = 0; !stop && (n = fread(buf, 1, sizeof(buf), f)) > 0; i++) {
         h.update(buf, n);
-    const bool bad = ferror(f);
+        stop = i % 256 == 0 && cancelled && cancelled();   // This checks once for each 16 MB.
+    }
+    const bool bad = stop || ferror(f);
     fclose(f);
     if (bad)
         return std::nullopt;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -55,9 +56,9 @@ public:
     // Returns the full path of an executable on PATH, or nullopt if there is no such executable.
     static std::optional<std::string> find_in_path(const std::string &name);
 
-    // Runs argv until it exits and returns the exit code, or -1 if it did not start or did not finish in time.
+    // Runs argv until it exits and returns the exit code, or -1 if it did not start, timed out or was cancelled.
     static int run(const std::vector<std::string> &argv, std::string *out, std::string *err_out, int timeout_ms,
-                   size_t max_out = 16u << 20);
+                   size_t max_out = 16u << 20, const std::function<bool()> &cancelled = {});
 
 private:
     void reaped(int status);
