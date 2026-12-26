@@ -1464,6 +1464,13 @@ int main(int argc, char **argv) {
                     st.choice_hints[ptr.to_string()] = buf;
                 }
             }
+            for (auto &p : pipelines) {
+                const std::string prefix = "/pipelines/" + p->name() + "/";
+                for (const json &row : section(cfg, "dashboard").value("settings", json::array()))
+                    if (const std::string id = row.value("id", ""); id.starts_with(prefix))
+                        if (std::string line = p->option_state(id.substr(prefix.size())); !line.empty())
+                            st.choice_hints[id] = std::move(line);
+            }
             // The Outputs page has a row for each output module, and the front page shows the first one that is on.
             st.pc_address = cfg.value("pc_address", "");
             st.output_error = output_error;

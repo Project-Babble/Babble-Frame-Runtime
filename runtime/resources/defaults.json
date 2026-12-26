@@ -425,6 +425,12 @@
         "labels": ["Independent", "Combined"]
       },
       {
+        "id": "/pipelines/eye/dsp/enabled",
+        "page": "eye_sources",
+        "label": "Eye Model on the DSP",
+        "hint": "Saves battery on a headset with the H2 eye guest. Uses the CPU without it."
+      },
+      {
         "id": "/pipelines/eye/combine_widen",
         "page": "eye_modifiers",
         "label": "Combine Eye Widen",

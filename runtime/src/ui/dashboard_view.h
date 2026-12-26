@@ -288,7 +288,7 @@ private:
     void render_outputs(Canvas &c, const Status &s);
     // Draws a text setting as a button with its value, and returns its left edge.
     float render_text_field(Canvas &c, float right, float y, const std::string &id, const std::string &shown);
-    void render_switch_row(Canvas &c, float y, size_t index, const Choice &ch, float row_h = 124);
+    void render_switch_row(Canvas &c, float y, size_t index, const Choice &ch, float row_h, const Status &s);
     void render_capture_row(Canvas &c, float y, float row_h, const CaptureRow &row);
     void render_update_pill(Canvas &c, float x, float baseline, const UpdateNotice &u);
     Rect render_button(Canvas &c, float right, float y, const std::string &text, bool primary,

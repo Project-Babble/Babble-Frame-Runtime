@@ -23,6 +23,7 @@ public:
     bool init() override;
     void set_tracking(bool on) override;
     bool set_option(const std::string &key, const nlohmann::json &value) override;
+    std::string option_state(const std::string &key) const override;
 
 private:
     void process(const StereoFrame &frames) override;

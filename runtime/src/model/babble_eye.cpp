@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
+#include <fstream>
 
 namespace {
 const babble::log::Logger LOG("pipe.eye");
@@ -209,6 +210,15 @@ bool BabbleEye::set_option(const std::string &key, const nlohmann::json &value) 
     }
     update_eye_server_want();
     return true;
+}
+
+std::string BabbleEye::option_state(const std::string &key) const {
+    if (key != "dsp/enabled" || !dsp_ || !dsp_on_ || !tracking_on_)
+        return {};
+    std::string h2_state;
+    std::ifstream file("/run/babble-h2/state");
+    std::getline(file, h2_state);
+    return dsp_->state_line(mono_ns(), h2_state);
 }
 
 void BabbleEye::set_tracking(bool on) {
