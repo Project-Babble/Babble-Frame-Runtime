@@ -49,7 +49,8 @@ ExpressionState::Snapshot ExpressionState::snapshot() const {
 void ExpressionState::snapshot(Snapshot &out) const {
     std::lock_guard<std::mutex> lock(mutex_);
     out.seq = seq_;
-    out.names = names_;
+    if (out.names.size() != names_.size())   // Names are only added, so the same number means the same names.
+        out.names = names_;
     out.signals = signals_;
 }
 

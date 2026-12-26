@@ -4,6 +4,7 @@
 #include "frame/frame_pool.h"
 #include "sink/babble_osc_sink.h"
 #include "sink/osc.h"
+#include "sink/osc_sink.h"
 #include "sink/sink.h"
 #include "state/expression_state.h"
 
@@ -147,6 +148,96 @@ TEST_CASE("the osc module sends changed signals to its UDP target") {
     size_t en = osc::encode_float("/babble/jawOpen", 0.25f, expect, sizeof(expect));
     CHECK(size_t(n) == en);
     CHECK(memcmp(buf, expect, en) == 0);
+}
+
+TEST_CASE("the osc module sends each value in order, also to a receiver that starts late or again") {
+    // Finds a free port, and closes it so that nothing listens at first.
+    auto receiver = [](uint16_t port, uint16_t *got) {
+        const int rx = socket(AF_INET, SOCK_DGRAM, 0);
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(port);
+        REQUIRE(bind(rx, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0);
+        socklen_t len = sizeof(addr);
+        getsockname(rx, reinterpret_cast<sockaddr *>(&addr), &len);
+        timeval tv{1, 0};
+        setsockopt(rx, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        *got = ntohs(addr.sin_port);
+        return rx;
+    };
+    uint16_t port = 0;
+    close(receiver(0, &port));
+
+    json threads = json::object();
+    ExpressionState state;
+    StatsRegistry stats;
+    constexpr int kSignals = 8;
+    std::vector<std::pair<SignalId, Signal>> v;
+    for (int i = 0; i < kSignals; i++)
+        v.push_back({state.add_signal("s" + std::to_string(i)), Signal{}});
+    auto sink = make_sink(json{{"type", "osc"}, {"port", port}}, SinkDeps{"osc", threads, state, stats});
+    REQUIRE(sink->start());
+    uint64_t t = 0;
+    auto update = [&] {
+        t++;
+        for (int i = 0; i < kSignals; i++)
+            v[size_t(i)].second = Signal{float(t * 100 + uint64_t(i)), 1.0f, t};
+        state.update(v);
+    };
+    for (int round = 0; round < 3; round++) {
+        for (int i = 0; i < 5; i++) {   // Nothing listens.
+            update();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        const int rx = receiver(port, &port);
+        for (int batch = 0; batch < 10; batch++) {
+            update();
+            for (int i = 0; i < kSignals; i++) {
+                uint8_t buf[256], expect[64];
+                const ssize_t n = recv(rx, buf, sizeof(buf), 0);
+                const size_t en = osc::encode_float("/s" + std::to_string(i), v[size_t(i)].second.value, expect, sizeof(expect));
+                REQUIRE(n == ssize_t(en));
+                CHECK(memcmp(buf, expect, en) == 0);
+            }
+        }
+        uint8_t extra[256];
+        CHECK(recv(rx, extra, sizeof(extra), MSG_DONTWAIT) < 0);
+        close(rx);
+    }
+    sink->stop();
+    CHECK(json::parse(stats.render())["osc.send_errors"] == 0);
+}
+
+TEST_CASE("a destination that is set later gets the current values at once") {
+    json threads = json::object();
+    ExpressionState state;
+    StatsRegistry stats;
+    const SignalId id = state.add_signal("jawOpen");
+    auto to = std::make_shared<OscDestination>();
+    OscSink sink(json{{"bundle", true}}, SinkDeps{"osc", threads, state, stats}, to);
+    REQUIRE(sink.start());
+    const std::pair<SignalId, Signal> v{id, Signal{0.5f, 1.0f, 42}};
+    state.update(std::span(&v, 1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK(sink.sent() == 0);
+
+    const int rx = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    REQUIRE(bind(rx, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0);
+    socklen_t len = sizeof(addr);
+    getsockname(rx, reinterpret_cast<sockaddr *>(&addr), &len);
+    timeval tv{1, 0};
+    setsockopt(rx, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    to->set(addr);
+    uint8_t buf[256];
+    CHECK(recv(rx, buf, sizeof(buf), 0) == 16 + 4 + 20);
+    CHECK(memcmp(buf, "#bundle", 8) == 0);
+    CHECK(memcmp(buf + 20, "/jawOpen", 8) == 0);
+    sink.stop();
+    close(rx);
 }
 
 TEST_CASE("babble_osc sends Baballonia OSC to the PC address, and waits without one") {

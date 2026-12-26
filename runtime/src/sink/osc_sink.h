@@ -6,7 +6,11 @@
 
 #include <netinet/in.h>
 
+#include <sys/socket.h>
+
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -34,16 +38,19 @@ public:
     void clear();
     // Returns false if no destination is set, and the socket in `via` can be null.
     bool get(sockaddr_in *to, uint64_t *generation, std::shared_ptr<SharedSocket> *via = nullptr) const;
+    // Waits until a destination is set or for the timeout.
+    void wait_set(std::chrono::milliseconds timeout) const;
 
 private:
     mutable std::mutex mutex_;
+    mutable std::condition_variable cv_;
     bool valid_ = false;
     sockaddr_in to_{};
     std::shared_ptr<SharedSocket> via_;
     uint64_t generation_ = 0;
 };
 
-// Config type "osc" sends each changed signal as an OSC float over UDP, and a missing receiver costs nothing.
+// Config type "osc" sends each changed signal as an OSC float over UDP, and a missing receiver on this headset costs little.
 class OscSink : public ISink {
 public:
     // If `destination` is not null, the sink ignores host and port and sends to the destination.
@@ -57,9 +64,13 @@ public:
 
 private:
     void run();
-    void send(const std::string &address, float value);
-    void send_datagram(const uint8_t *data, size_t n, size_t values);
-    void flush();   // Sends the pending bundle.
+    void add(std::vector<uint8_t> &message, float value);   // Puts the value in the message and adds it to the batch.
+    void add_datagram(const uint8_t *data, size_t n);
+    void end_bundle();
+    void flush();   // Sends all datagrams of the batch.
+    void update_connection();
+    bool refused(int fd);
+    void send_failed();
 
     std::string name_;
     ThreadSpec thread_spec_;
@@ -75,6 +86,14 @@ private:
     bool bundle_ = false;
     std::vector<uint8_t> pending_;   // The bundle that the sink fills before it sends it.
     size_t pending_values_ = 0;
+    // The datagrams of one batch: their bytes, the end of each one, and its number of values.
+    std::vector<uint8_t> batch_;
+    std::vector<std::pair<size_t, size_t>> datagrams_;
+    std::vector<iovec> iov_;
+    std::vector<mmsghdr> msgs_;
+    bool connected_ = false;         // The socket is connected to a receiver on this headset.
+    sockaddr_in connected_to_{};
+    bool no_receiver_ = false;       // Nothing listened on the port at the last send.
 
     int sock_ = -1;
     sockaddr_in dest_{};

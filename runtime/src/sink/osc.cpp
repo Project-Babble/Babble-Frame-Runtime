@@ -18,11 +18,15 @@ size_t encode_float(std::string_view address, float value, uint8_t *out, size_t 
     memcpy(out, address.data(), address.size());
     memset(out + address.size(), 0, addr_len - address.size());
     memcpy(out + addr_len, ",f\0", 4);
+    write_float(out + addr_len + 4, value);
+    return total;
+}
+
+void write_float(uint8_t *out, float value) {
     uint32_t bits;
     memcpy(&bits, &value, 4);
     bits = __builtin_bswap32(bits);
-    memcpy(out + addr_len + 4, &bits, 4);
-    return total;
+    memcpy(out, &bits, 4);
 }
 
 void write_bundle_header(uint8_t *out) {
