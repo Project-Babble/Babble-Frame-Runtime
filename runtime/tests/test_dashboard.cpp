@@ -412,6 +412,23 @@ TEST_CASE("the eye panel places gaze and fills labelled output meters") {
     CHECK_FALSE(is(px(meter_left + 10, 405), 0xa78bfa));
 }
 
+TEST_CASE("only a visible change of an eye value draws the eye panel again") {
+    EyeReading a;
+    EyeReading b = a;
+    CHECK_FALSE(looks_different(a, b));
+    b.yaw_deg = 0.1;
+    b.squint = 0.001;
+    CHECK_FALSE(looks_different(a, b));
+    b.squint = 0.1;
+    CHECK(looks_different(a, b));
+    b = a;
+    b.squint_ok = true;
+    CHECK(looks_different(a, b));
+    b = a;
+    b.yaw_deg = 1;
+    CHECK(looks_different(a, b));
+}
+
 TEST_CASE("the logo becomes the tab thumbnail, with a badge fallback") {
     DashboardView view;
     REQUIRE(view.load_fonts(kFonts));

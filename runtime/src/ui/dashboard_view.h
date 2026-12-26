@@ -52,6 +52,9 @@ struct EyeReading {
     double squint = 0;                   // The Squint output, from 0 to 1.
 };
 
+// Returns true if the eye panel looks different for the two readings.
+bool looks_different(const EyeReading &a, const EyeReading &b);
+
 // The status of the output for the front page: the PC link, VRChat native face tracking or Babble OSC.
 struct LinkReading {
     bool available = false;   // False hides the line because no output runs.

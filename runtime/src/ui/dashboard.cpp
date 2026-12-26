@@ -440,18 +440,10 @@ void Dashboard::run() {
             const bool armed = view_.restart_armed(mono_ns()) || view_.update_armed(mono_ns());
             redraw |= armed != drawn_restart_armed_;
             drawn_restart_armed_ = armed;
-            // Draw the eye panel again when a value visibly changed, at a maximum of about 30 times a second.
-            if (!redraw && mono_ns() - last_present_ns_ >= 33000000ull) {
+            // Draw the eye panel of the front page again when a value visibly changed, at a maximum of about 30 times a second.
+            if (!redraw && view_.page() == DashboardView::Page::Home && mono_ns() - last_present_ns_ >= 33000000ull) {
                 const auto eyes = read_eyes();
-                for (int e = 0; e < 2; e++) {
-                    const EyeReading &a = eyes[e], &b = drawn_eyes_[e];
-                    redraw |= a.gaze != b.gaze || a.lid != b.lid || std::fabs(a.yaw_deg - b.yaw_deg) > 0.3 ||
-                              std::fabs(a.pitch_deg - b.pitch_deg) > 0.3 || std::fabs(a.openness - b.openness) > 0.005 ||
-                              std::fabs(a.widen - b.widen) > 0.005 || a.raw != b.raw ||
-                              std::fabs(a.raw_lid - b.raw_lid) > 0.002 || a.cal != b.cal ||
-                              std::fabs(a.neutral - b.neutral) > 0.002 || std::fabs(a.wide_raw - b.wide_raw) > 0.002 ||
-                              a.dilation_ok != b.dilation_ok || std::fabs(a.dilation - b.dilation) > 0.005;
-                }
+                redraw = looks_different(eyes[0], drawn_eyes_[0]) || looks_different(eyes[1], drawn_eyes_[1]);
             }
             // Show a new camera preview, at most about 15 times a second.
             if (view_.page() == DashboardView::Page::CameraOptions && options_.preview &&
