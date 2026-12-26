@@ -174,9 +174,9 @@ TEST_CASE("eye source: an index word that is wrong does not stop the frames") {
         sim.pause_us = 1500;
         REQUIRE(sim.start());
         Reader r(name);
-        // The first torn frames make the reader wait longer.
+        // The first torn frames make the reader wait longer, but it does not look at each frame again.
+        REQUIRE(r.run(10, [&] { return r.stat()["eye.torn_frames"] > 0; }));
         REQUIRE(r.run_pairs(40, 5));
-        CHECK(r.stat()["eye.torn_frames"] > 0);
         const size_t torn = r.torn;
         REQUIRE(r.run_pairs(40, 5));
         CHECK(r.torn <= torn + 1);
