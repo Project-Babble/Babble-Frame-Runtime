@@ -105,6 +105,17 @@ std::vector<uint8_t> by_address(size_t n) {
     return g;
 }
 
+// The rows end in zero padding, so pixels in it show that the frame starts at another place.
+bool padding_is_clean(const DmaArena &arena, size_t frame) {
+    std::array<uint8_t, kStride - kWidth> pad;
+    for (size_t y = 0; y < kHeight; y += 8) {
+        arena.copy(frame + y * kStride + kWidth, pad.data(), pad.size());
+        if (std::any_of(pad.begin(), pad.end(), [](uint8_t v) { return v != 0; }))
+            return false;
+    }
+    return true;
+}
+
 std::string fmt_list(const std::vector<uint8_t> &v) {
     std::string s = "[";
     for (size_t i = 0; i < v.size(); i++)
@@ -281,6 +292,71 @@ bool each_group_full(const std::vector<uint8_t> &group) {
     for (uint8_t e : {0, 1})
         if (size_t(std::count(group.begin(), group.end(), e)) != kSlotsPerCamera)
             return false;
+    return true;
+}
+
+bool check_known_ring(const DmaArena &arena, size_t left, size_t right, size_t pitch, ScanClock &clock,
+                      std::string *why, Ring *out) {
+    constexpr uint64_t kAheadNs = 50000000ull, kRecentNs = 1000000000ull;
+    constexpr double kWaitS = 0.5;   // Two frames take 133 ms at 15 fps, the lowest camera rate.
+    auto no = [&](const char *reason) {
+        *why = reason;
+        return false;
+    };
+    std::vector<size_t> off;
+    for (size_t first : {left, right})
+        for (size_t k = 0; k < kSlotsPerCamera; k++)
+            off.push_back(first + k * pitch + kHeaderBytes);
+    for (size_t o : off)
+        if (o + kFrameBytes > arena.size())
+            return no("outside the buffer");
+
+    std::array<uint64_t, 2 * kSlotsPerCamera> seen{};
+    uint64_t newest[2] = {0, 0};
+    int frames[2] = {-1, -1};   // The first look is not a new frame.
+    const double t0 = clock.now();
+    while (frames[0] < 2 || frames[1] < 2) {
+        if (clock.stopped())
+            return no("stopped");
+        if (clock.now() - t0 > kWaitS)
+            return no("the timestamps do not advance");
+        if (frames[0] >= 0)
+            clock.wait();
+        for (size_t k = 0; k < off.size(); k++) {
+            uint64_t t = 0;
+            arena.copy(off[k] - kHeaderBytes, reinterpret_cast<uint8_t *>(&t), sizeof(t));
+            const uint64_t now = clock.stamp_now();
+            if (t == 0 || t > now + kAheadNs || now > t + kRecentNs)
+                return no("no recent timestamps");
+            if (t < seen[k])
+                return no("a timestamp went back");
+            seen[k] = t;
+        }
+        for (size_t g = 0; g < 2; g++) {
+            const auto first = seen.begin() + long(g * kSlotsPerCamera), last = first + long(kSlotsPerCamera);
+            for (auto a = first; a != last; ++a)
+                if (std::find(a + 1, last, *a) != last)
+                    return no("two slots have the same timestamp");
+            const uint64_t top = *std::max_element(first, last);
+            if (top > newest[g]) {
+                newest[g] = top;
+                frames[g]++;
+            }
+        }
+    }
+    for (size_t o : off)
+        if (!padding_is_clean(arena, o))
+            return no("pixels in the row padding");
+
+    Ring ring;
+    ring.pitch = pitch;
+    ring.group = by_address(off.size());
+    ring.both_groups = true;
+    ring.shift.assign(off.size(), 0);
+    ring.pad_dirty.assign(off.size(), 0.0);
+    ring.reason = "known place, the timestamps advance";
+    ring.off = std::move(off);
+    *out = std::move(ring);
     return true;
 }
 

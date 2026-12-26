@@ -210,12 +210,28 @@ public:
     explicit RealClock(const std::atomic<bool> &stop) : stop_(stop) {}
     double now() override { return double(mono_ns()) * 1e-9; }
     void wait() override { sleep_ns(2500000ull); }
+    uint64_t stamp_now() override { return mono_raw_ns(); }
     bool stopped() const override { return stop_.load(); }
 
 private:
     const std::atomic<bool> &stop_;
 };
 
+}
+
+// The rings are at fixed offsets from the control block, whose usual places are in the config.
+bool ScanEyeSource::known_place(ScanClock &clock, Ring *ring, std::string *why) {
+    why->clear();
+    for (uint32_t base : candidates_) {
+        const DspClient::Layout l;
+        std::string r;
+        if (check_known_ring(arena_, size_t(base) + l.ring_l, size_t(base) + l.ring_r, l.slot_stride, clock, &r, ring))
+            return true;
+        char buf[128];
+        snprintf(buf, sizeof(buf), "%s0x%x: %s", why->empty() ? "" : "; ", base, r.c_str());
+        *why += buf;
+    }
+    return false;
 }
 
 bool ScanEyeSource::search(Ring *ring) {
@@ -226,11 +242,29 @@ bool ScanEyeSource::search(Ring *ring) {
     const uint64_t deadline = mono_ns() + timeout_ns;
     std::string last_stop = "-";
     auto log_line = [](const std::string &l) { LOG.debug("eye: %s", l.c_str()); };
+    std::string why_not = "-";
+    auto known = [&] {
+        std::string why;
+        if (!known_place(clock, ring, &why)) {
+            if (why != why_not && !stop_)
+                LOG.info("eye: the ring is not at a known place (%s)", why.c_str());
+            why_not = why;
+            return false;
+        }
+        LOG.info("eye: ring found: %zu slots at 0x%zx; %s", ring->off.size(), ring->off[0], ring->reason.c_str());
+        searching_ = false;
+        return true;
+    };
+    if (known())
+        return true;
     arena_.reset_block_changes();
     while (!stop_) {
         // Collect one second of changes, as eyecam does between searches.
-        for (int i = 0; i < 10 && !stop_; i++)
+        for (int i = 0; i < 10 && !stop_; i++) {
             sleep_ns(100000000ull);
+            if (known())   // The cameras can start after the reader.
+                return true;
+        }
         if (stop_)
             break;
         arena_.note_block_changes();

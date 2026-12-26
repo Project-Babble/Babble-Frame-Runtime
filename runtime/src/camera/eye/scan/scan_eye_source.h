@@ -2,8 +2,8 @@
 
 // Config type `frame_dsp_eye`: the eye camera reader, ported from eyecam's reader
 // (https://github.com/sasaken1102r/frameeyeosc, tools/eyecam). It is read-only: it does not write to the dsp_service
-// buffer, does not use the control block to find frames, and takes the capture time and the camera rate from the
-// camera timestamp in each slot header. See docs/eye-tracking.md, "Eye camera source".
+// buffer, tests the known ring place before it searches for the frames, and takes the capture time and the camera rate
+// from the camera timestamp in each slot header. See docs/eye-tracking.md, "Eye camera source".
 
 #include "camera/eye/dsp_client.h"
 #include "camera/eye/scan/dma_arena.h"
@@ -57,6 +57,7 @@ private:
     void stop(const char *why);
     void run();
     bool search(eyescan::Ring *ring);
+    bool known_place(eyescan::ScanClock &clock, eyescan::Ring *ring, std::string *why);
     void stream(const eyescan::Ring &ring);
     void update_clock_offset();
     void read_rate_word();

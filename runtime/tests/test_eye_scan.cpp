@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "camera/eye/dsp_client.h"
 #include "camera/eye/scan/dma_arena.h"
 #include "camera/eye/scan/eye_ring.h"
 #include "camera/eye/scan/slot_watcher.h"
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace babble::eyescan;
@@ -27,6 +29,8 @@ public:
     Sim(std::vector<uint8_t> &buf, double fps, uint8_t pad, bool mirrored, size_t dark)
         : buf_(buf), fps_(fps), pad_(pad), mirrored_(mirrored), dark_(dark) {}
 
+    bool running[2] = {true, true};
+
     double now() override { return t_; }
 
     void wait() override {
@@ -34,7 +38,8 @@ public:
         for (int g = 0; g < 2; g++) {
             while (next_[g] <= t_) {
                 next_[g] += 1.0 / fps_;
-                write_frame(g);
+                if (running[g])
+                    write_frame(g);
             }
         }
         if (uint64_t(t_ * 1000.0) % 20 < 4)
@@ -143,6 +148,32 @@ void find_ring(uint8_t pad, bool mirrored, double fps) {
         CHECK(d < clean);
 }
 
+// Tests the known place of the simulated ring, moved by the given bytes.
+struct KnownLook {
+    bool found = false;
+    Ring ring;
+    std::string why;
+};
+
+KnownLook known_place_in(std::vector<uint8_t> &buf, Sim &sim, int64_t left_off = 0, int64_t right_off = 0,
+                         size_t pitch = kExpectedPitch) {
+    const DmaArena arena(buf.data(), buf.size());
+    KnownLook r;
+    r.found = check_known_ring(arena, size_t(int64_t(header_at(0)) + left_off), size_t(int64_t(header_at(4)) + right_off),
+                               pitch, sim, &r.why, &r.ring);
+    return r;
+}
+
+// A simulated camera that ran for one second.
+struct RunningSim {
+    std::vector<uint8_t> buf = std::vector<uint8_t>(16u << 20, 0);
+    Sim sim;
+    explicit RunningSim(double fps = 90.0, size_t dark = 0, uint8_t pad = 0) : sim(buf, fps, pad, false, dark) {
+        for (int i = 0; i < 250; i++)
+            sim.wait();
+    }
+};
+
 }
 
 TEST_CASE("eye scan: finds the ring and the exact frame starts") { find_ring(0, false, 90.0); }
@@ -180,6 +211,100 @@ TEST_CASE("eye scan: a ring without all slots of a camera is not taken") {
     };
     CHECK(has("groups [0,1,1,1,1]: layout: group boundary before slot 1"));
     CHECK(has("not taken: each camera needs 4 slots"));
+}
+
+TEST_CASE("eye scan: the known place is taken with normal and with dark pictures") {
+    std::vector<size_t> expected;
+    for (size_t k = 0; k < 8; k++)
+        expected.push_back(header_at(k) + kHeaderBytes);
+    for (double fps : {15.0, 90.0}) {
+        for (size_t dark : {size_t(0), size_t(4), size_t(8)}) {
+            CAPTURE(fps);
+            CAPTURE(dark);
+            RunningSim s(fps, dark);
+            const double t0 = s.sim.now();
+            const KnownLook r = known_place_in(s.buf, s.sim);
+            REQUIRE_MESSAGE(r.found, r.why);
+            CHECK(r.ring.off == expected);
+            CHECK(r.ring.group == std::vector<uint8_t>{0, 0, 0, 0, 1, 1, 1, 1});
+            CHECK(r.ring.both_groups);
+            CHECK(each_group_full(r.ring.group));
+            CHECK(s.sim.now() - t0 < 3.0 / fps);
+        }
+    }
+}
+
+TEST_CASE("eye scan: the search alone does not find dark pictures") {
+    const SimLook r = look_at_sim(0, false, 90.0, 8);
+    CHECK_FALSE(r.found);
+    CHECK(std::string(r.look.stopped_at) == "no_candidates");
+}
+
+TEST_CASE("eye scan: the known place matches the control block layout") {
+    const babble::DspClient::Layout l;
+    CHECK(l.ring_l + kHeaderBytes == 0x100);
+    CHECK(l.ring_r - l.ring_l == kSlotsPerCamera * kExpectedPitch + kGroupGap);
+    CHECK(l.slot_stride == kExpectedPitch);
+}
+
+TEST_CASE("eye scan: the known place is not taken when the cameras stopped, and is taken when they start again") {
+    RunningSim s(90.0, 8);
+    s.sim.running[0] = s.sim.running[1] = false;
+    KnownLook r = known_place_in(s.buf, s.sim);
+    CHECK_FALSE(r.found);
+    CHECK(r.why == "the timestamps do not advance");
+    for (int i = 0; i < 500; i++)
+        s.sim.wait();
+    r = known_place_in(s.buf, s.sim);
+    CHECK_FALSE(r.found);
+    CHECK(r.why == "no recent timestamps");
+    s.sim.running[0] = s.sim.running[1] = true;
+    for (int i = 0; i < 20; i++)
+        s.sim.wait();
+    CHECK(known_place_in(s.buf, s.sim).found);
+}
+
+TEST_CASE("eye scan: the known place needs both cameras") {
+    for (int g : {0, 1}) {
+        RunningSim s;
+        s.sim.running[g] = false;
+        const KnownLook r = known_place_in(s.buf, s.sim);
+        CHECK_FALSE(r.found);
+        CHECK(r.why == "the timestamps do not advance");
+    }
+}
+
+TEST_CASE("eye scan: the known place is not taken with wrong headers") {
+    // No ring there, a ring that moved, and only the ring of the second camera moved.
+    for (auto [left, right] : {std::pair<int64_t, int64_t>{-0x200000, -0x200000}, {64, 64}, {512, 512}, {0, 0x8000}}) {
+        CAPTURE(left);
+        CAPTURE(right);
+        RunningSim s;
+        const KnownLook r = known_place_in(s.buf, s.sim, left, right);
+        CHECK_FALSE(r.found);
+        CHECK(r.why == "no recent timestamps");
+    }
+    // Another slot spacing, and a place outside the buffer.
+    RunningSim s;
+    CHECK_FALSE(known_place_in(s.buf, s.sim, 0, 0, kExpectedPitch + 64).found);
+    CHECK(known_place_in(s.buf, s.sim, 0, 0x900000).why == "outside the buffer");
+    // A timestamp in the future, and the same timestamp in two slots.
+    auto stamp = [&](size_t slot, uint64_t t) { memcpy(&s.buf[header_at(slot)], &t, 8); };
+    s.sim.running[0] = s.sim.running[1] = false;
+    const uint64_t now = uint64_t(s.sim.now() * 1e9);
+    stamp(2, now + 3600000000000ull);
+    CHECK(known_place_in(s.buf, s.sim).why == "no recent timestamps");
+    stamp(2, now - 5000000);
+    stamp(3, now - 5000000);
+    CHECK(known_place_in(s.buf, s.sim).why == "two slots have the same timestamp");
+}
+
+TEST_CASE("eye scan: the known place is not taken when the frames start at another place") {
+    // The timestamps are right, but pixels are in the row padding, so the search must find the exact start.
+    RunningSim s(90.0, 8, 3);
+    const KnownLook r = known_place_in(s.buf, s.sim);
+    CHECK_FALSE(r.found);
+    CHECK(r.why == "pixels in the row padding");
 }
 
 TEST_CASE("eye scan: groups from the layout") {

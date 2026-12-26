@@ -31,6 +31,7 @@ public:
     virtual ~ScanClock() = default;
     virtual double now() = 0;   // Seconds.
     virtual void wait() = 0;    // Pauses a few milliseconds between polls.
+    virtual uint64_t stamp_now() { return uint64_t(now() * 1e9); }   // The time on the clock of the frame timestamps.
     virtual bool stopped() const { return false; }
 };
 
@@ -75,6 +76,10 @@ std::vector<uint8_t> assign_groups(const std::vector<size_t> &off, size_t pitch,
 std::vector<uint8_t> groups_for(const std::vector<size_t> &off, size_t pitch, const std::vector<uint8_t> *similar,
                                 bool *both, std::string *reason);
 bool each_group_full(const std::vector<uint8_t> &group);
+
+// Takes the ring with its first slot headers at `left` and `right` if the camera timestamps prove it, also when dark.
+bool check_known_ring(const DmaArena &arena, size_t left, size_t right, size_t pitch, ScanClock &clock,
+                      std::string *why, Ring *out);
 
 // Looks for the ring in memory that changed recently (DmaArena::block_changed). Takes about 1.6 s when there are
 // candidates. `log` gets one line for each decision.
