@@ -27,6 +27,8 @@ struct PluginPackage {
     bool usable() const { return error.empty(); }
     // Returns the option with this id, or null.
     const json *option(const std::string &option_id) const;
+    // Returns the option of the kind "device", or null.
+    const json *device_option() const;
 };
 
 // Finds the plugin folders in each directory, sorted by name. If an id is in more than one, the first directory wins.

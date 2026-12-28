@@ -66,6 +66,24 @@ steps, check `host->stopping()` between them.
 
 Frames are 8-bit gray. A camera with two views gives both in one `submit()`.
 
+### A list of devices
+
+If the user must pick a device, such as one of the cameras in the network, the library can also export
+`const babble_devices_v1 *babble_devices_plugin_v1(void)` from [`device_plugin.h`](include/babble/device_plugin.h). It
+has one function, `find()`:
+
+1. Look for devices for `timeout_ms` at most, and check `host->stopping()` often.
+2. Give each device to `host->found()` as soon as you know it. The user sees it at once.
+3. Return 0, or log the cause and return -1.
+
+The runtime calls `find()` on its own thread when the user opens the list or presses **Scan**, also while the source
+streams or before the restart that starts the plugin. It never calls it while the plugin is off.
+
+The `id` of a device is saved as the choice of the user, so it must stay the same. An IP address can change, so use a
+serial number, a MAC address or an mDNS name. Put the address in `detail`.
+
+The plugin needs a `plugin.json` with an [option of the kind `"device"`](plugin-packages.md#a-list-of-devices).
+
 ## Writing a model plugin
 
 The library exports `const babble_model_api_v1 *babble_model_plugin_v1(void)`.

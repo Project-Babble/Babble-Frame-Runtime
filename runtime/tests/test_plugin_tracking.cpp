@@ -1,6 +1,7 @@
 // Tests of the source plugins and the model plugins.
 #include <doctest/doctest.h>
 
+#include "camera/device_finder.h"
 #include "camera/tracking_source.h"
 #include "core/clock.h"
 #include "core/metrics.h"
@@ -261,4 +262,122 @@ TEST_CASE("a bare plugin name uses the folder of the user before the driver fold
         setenv("XDG_DATA_HOME", saved.c_str(), 1);
     else
         unsetenv("XDG_DATA_HOME");
+}
+
+TEST_CASE("a source plugin gets a new config without a restart") {
+    SourceRig rig("ok");
+    REQUIRE(rig.src);
+    REQUIRE(rig.until("Streaming"));
+    CHECK_FALSE(rig.src->set_option("config", "text"));
+    CHECK_FALSE(rig.src->set_option("other", json::object()));
+
+    // The next frames come from an instance with the new config, which has one view.
+    REQUIRE(rig.src->set_option("config", {{"mode", "mono"}}));
+    CHECK(rig.until([&] {
+        const auto sf = rig.slot.wait_take(std::chrono::milliseconds(1));
+        return sf && sf->left && !sf->right;
+    }));
+
+    // A config that the plugin refuses shows its reason, and the source waits for a better one.
+    REQUIRE(rig.src->set_option("config", {{"mode", "refuse"}}));
+    REQUIRE(rig.until("Refused"));
+    CHECK(rig.src->activity() == SourceActivity::Fault);
+    CHECK(rig.src->last_error() == "test refusal");
+    CHECK(plugin_error("source", "face") == "test refusal");
+    for (int i = 0; i < 20; i++)
+        rig.src->tick(mono_ns());
+    CHECK(std::string(rig.src->state_name()) == "Refused");
+    REQUIRE(rig.src->set_option("config", {{"mode", "ok"}}));
+    CHECK(rig.until("Streaming"));
+    CHECK(plugin_error("source", "face") == "");
+
+    // A source with tracking off takes the config and stays off.
+    rig.src->set_tracking(false);
+    REQUIRE(rig.until("Paused"));
+    REQUIRE(rig.src->set_option("config", {{"mode", "mono"}}));
+    rig.src->tick(mono_ns());
+    rig.src->tick(mono_ns());
+    CHECK(std::string(rig.src->state_name()) == "Paused");
+
+    // The end of the source can come before the new config is in use.
+    rig.src->set_tracking(true);
+    REQUIRE(rig.until("Streaming"));
+    rig.src->set_option("config", {{"mode", "ok"}});
+    rig.src->shutdown();
+}
+
+TEST_CASE("the device finder lists the devices of a plugin") {
+    DeviceFinder finder(ThreadSpec{"scan", {}, 0}, 5000);
+    auto scan = [&](const std::string &mode, const std::string &library = BABBLE_TEST_SOURCE_PLUGIN) {
+        finder.scan("p", library, {{"mode", mode}});
+        for (int i = 0; i < 1000 && finder.result().scanning; i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const auto r = finder.result();
+        REQUIRE_FALSE(r.scanning);
+        CHECK(r.scanned);
+        return r;
+    };
+    CHECK_FALSE(finder.result().scanned);
+    auto r = scan("find_all");
+    CHECK(r.plugin == "p");
+    CHECK(r.error == "");
+    REQUIRE(r.devices.size() == 3);   // A device without a valid id is not in the list.
+    CHECK(r.devices[0].id == "cam1");
+    CHECK(r.devices[0].label == "Camera 1");
+    CHECK(r.devices[0].detail == "192.0.2.9");
+    CHECK(r.devices[1].label == "cam2");
+    CHECK(r.devices[2].label == "Bad\xef\xbf\xbd name");
+    CHECK_NOTHROW((void)json(r.devices[2].label).dump());
+
+    // A device that does not answer again stays in the result as not found.
+    r = scan("find_one");
+    REQUIRE(r.devices.size() == 3);
+    CHECK(r.devices[0].found);
+    CHECK_FALSE(r.devices[1].found);
+
+    // A search that fails keeps the list.
+    r = scan("find_error");
+    CHECK(r.error == "test find error");
+    CHECK(r.devices[0].found);
+    CHECK(scan("find_none").error == "");
+    CHECK_FALSE(finder.result().devices[0].found);
+    CHECK(scan("find_all", BABBLE_TEST_MODEL_PLUGIN).error == "This plugin cannot search for devices");
+    CHECK(scan("find_all", "/missing.so").error == "This plugin cannot search for devices");
+}
+
+TEST_CASE("a slow device search shows its devices at once and stops quickly") {
+    auto wait_for = [](DeviceFinder &f, size_t n) {
+        for (int i = 0; i < 1000 && f.result().devices.size() < n; i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        return f.result();
+    };
+    DeviceFinder finder(ThreadSpec{"scan", {}, 0}, 600000);
+    const json slow{{"mode", "find_slow"}};
+    finder.scan("a", BABBLE_TEST_SOURCE_PLUGIN, slow);
+    CHECK(wait_for(finder, 3).scanning);
+    finder.scan("a", BABBLE_TEST_SOURCE_PLUGIN, slow);   // This does not start a second search.
+
+    // The list of another plugin does not wait for the end of the first search, and does not get its devices.
+    finder.scan("b", BABBLE_TEST_SOURCE_PLUGIN, {{"mode", "find_one"}});
+    for (int i = 0; i < 1000 && finder.result().scanning; i++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const auto r = finder.result();
+    CHECK(r.plugin == "b");
+    CHECK(r.scanned);
+    CHECK(r.devices.size() == 1);
+
+    finder.scan("a", BABBLE_TEST_SOURCE_PLUGIN, slow);
+    CHECK(wait_for(finder, 3).scanning);
+    const uint64_t t0 = mono_ns();
+    finder.stop();
+    CHECK(mono_ns() - t0 < 2000000000ull);
+    finder.scan("a", BABBLE_TEST_SOURCE_PLUGIN, slow);   // Nothing starts after stop().
+
+    // The time limit ends a search too.
+    DeviceFinder limited(ThreadSpec{"scan", {}, 0}, 50);
+    limited.scan("a", BABBLE_TEST_SOURCE_PLUGIN, slow);
+    for (int i = 0; i < 1000 && limited.result().scanning; i++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    CHECK(limited.result().scanned);
+    CHECK(limited.result().devices.size() == 3);
 }

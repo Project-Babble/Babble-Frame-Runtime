@@ -231,3 +231,32 @@ TEST_CASE("a plugin that does not start leaves its reason, and can start again")
     CHECK(plugin_error("sink", "mine") == "Made for another version of Babble");
     set_plugin_error("sink", "mine", "");
 }
+
+TEST_CASE("a mouth plugin can have one device option") {
+    Folders f;
+    json m = mouth();
+    m["options"] = R"([{"id": "camera", "label": "Camera", "kind": "device"}])"_json;
+    const PluginPackage p = f.add("wireless", m);
+    CHECK(p.error == "");
+    REQUIRE(p.device_option());
+    CHECK((*p.device_option())["id"] == "camera");
+    CHECK(package_config(p, json::object())["camera"] == "");   // The plugin picks a device by itself.
+    CHECK(package_config(p, {{"camera", "cam1"}})["camera"] == "cam1");
+    CHECK(package_config(p, {{"camera", 5}})["camera"] == "");
+    CHECK(option_error(*p.device_option(), "http://192.0.2.1:81/stream") == "");
+    CHECK(option_error(*p.device_option(), std::string(201, 'x')) == "too long");
+    CHECK_FALSE(f.add("plain", mouth()).device_option());
+
+    json bad = m;
+    bad["options"].push_back({{"id", "second"}, {"kind", "device"}});
+    CHECK(f.add("two", bad).error.find("more than one") != std::string::npos);
+    bad = m;
+    bad["options"][0]["numeric"] = true;
+    CHECK(f.add("number", bad).error.find("cannot be a number") != std::string::npos);
+    bad = m;
+    bad.erase("source");
+    CHECK(f.add("model_only", bad).error.find("needs a \"source\"") != std::string::npos);
+    bad = output();
+    bad["options"] = m["options"];
+    CHECK(f.add("out", bad).error.find("needs a \"source\"") != std::string::npos);
+}

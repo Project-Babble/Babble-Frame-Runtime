@@ -70,18 +70,52 @@ bool PluginSource::init() {
     }
     state_dir_ = make_plugin_state_dir("source", name_);
     host_ = {BABBLE_SOURCE_ABI, this, host_log, host_state_dir, host_stopping, host_submit};
-    const std::string config = cfg_.value("config", nlohmann::json::object()).dump();
-    instance_ = api_->create(&host_, name_.c_str(), config.c_str());
-    if (!instance_) {
-        const std::string why = thread_error_;   // The last error line of the plugin. No capture thread runs yet.
-        LOG.error("source %s: plugin %s refused its config", name_.c_str(), api_->name ? api_->name : "?");
-        set_plugin_error("source", name_, why.empty() ? "The camera part did not start" : why);
+    if (!make_instance())
         return false;
-    }
     LOG.info("source %s: plugin %s %s loaded from %s", name_.c_str(), api_->name ? api_->name : "?",
              api_->version ? api_->version : "", library_.path().c_str());
     state_ = State::Waiting;
     return true;
+}
+
+bool PluginSource::make_instance() {
+    set_thread_error("");
+    const std::string config = cfg_.value("config", nlohmann::json::object()).dump();
+    instance_ = api_->create(&host_, name_.c_str(), config.c_str());
+    if (instance_) {
+        last_error_.clear();
+        set_plugin_error("source", name_, "");
+        return true;
+    }
+    {
+        std::lock_guard lock(error_mutex_);   // The last error line of the plugin.
+        last_error_ = thread_error_.empty() ? "The camera part did not start" : thread_error_;
+    }
+    LOG.error("source %s: plugin %s refused its config", name_.c_str(), api_->name ? api_->name : "?");
+    set_plugin_error("source", name_, last_error_);
+    return false;
+}
+
+bool PluginSource::set_option(const std::string &key, const nlohmann::json &value) {
+    if (key != "config" || !value.is_object() || state_ == State::Disabled)
+        return false;
+    cfg_["config"] = value;
+    new_config_ = true;
+    return true;
+}
+
+void PluginSource::apply_config() {
+    new_config_ = false;
+    if (instance_)
+        api_->destroy(instance_);
+    instance_ = nullptr;
+    logged_waiting_ = false;
+    backoff_ns_ = retry_at_ns_ = 0;
+    if (!make_instance())
+        state_ = State::Refused;
+    else if (state_ != State::Paused)
+        state_ = State::Waiting;
+    LOG.info("%s: the plugin has its new settings", name_.c_str());
 }
 
 void PluginSource::set_process_fps(double fps) {
@@ -100,6 +134,7 @@ SourceActivity PluginSource::activity() const {
     case State::Disabled: return SourceActivity::Off;
     case State::Waiting: return SourceActivity::Starting;
     case State::Running: return streaming() ? SourceActivity::Streaming : SourceActivity::Starting;
+    case State::Refused:
     case State::Backoff: return SourceActivity::Fault;
     case State::Stopping:
     case State::Paused: return tracking_ ? SourceActivity::Paused : SourceActivity::Off;
@@ -116,6 +151,7 @@ const char *PluginSource::state_name() const {
     case State::Stopping: return "Stopping";
     case State::Backoff: return "Backoff";
     case State::Paused: return "Paused";
+    case State::Refused: return "Refused";
     }
     return "?";
 }
@@ -194,15 +230,19 @@ void PluginSource::tick(uint64_t now) {
         return;
     if (thread_.joinable() && done_)
         finish(now);
+    if (new_config_ && !thread_.joinable())
+        apply_config();
     // Pause only if SteamVR reports that the headset is not worn.
     const bool absent = pause_when_absent_ && steamvr_ && steamvr_->worn() == Worn::No;
     const bool hold = !tracking_ || absent;
     switch (state_) {
     case State::Disabled:
+    case State::Refused:            // Only a new config can help.
     case State::Stopping: return;   // The capture thread is still closing the device.
     case State::Running:
-        if (hold) {
-            LOG.info("%s: stopping (%s)", name_.c_str(), !tracking_ ? "tracking turned off" : "headset not worn");
+        if (hold || new_config_) {
+            LOG.info("%s: stopping (%s)", name_.c_str(),
+                     !tracking_ ? "tracking turned off" : absent ? "headset not worn" : "new settings");
             stop_ = true;
             state_ = State::Stopping;
         } else if (frames_in_run_ > 0) {

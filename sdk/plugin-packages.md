@@ -65,11 +65,33 @@ Each option has these keys:
 |------------|-------------------------------------------------------------------------------------------------|
 | `id`       | The key in the `config` object that `create()` gets.                                            |
 | `label`    | The text on the page.                                                                           |
-| `kind`     | `"choice"` (the default) shows buttons. `"text"` opens the keyboard.                            |
+| `kind`     | `"choice"` (the default) shows buttons. `"text"` opens the keyboard. `"device"` opens a list of the [devices that the plugin finds](#a-list-of-devices). |
 | `values`, `labels` | The values of a choice, and their texts.                                                |
 | `default`  | The value until the user changes it. A choice uses its first value if this is not there.        |
 | `numeric`  | true if a text option is a whole number.                                                        |
 | `validate` | `"port"` or `"ipv4"` checks the text.                                                           |
+
+### A list of devices
+
+A plugin for a wireless camera can let the user pick the camera from a list:
+
+```json
+"options": [{ "id": "camera", "label": "Wireless Camera", "kind": "device" }]
+```
+
+The row opens a page with the devices that the plugin finds, a **Scan** button, and a row to type an address. The
+library in `source` finds the devices: see [tracking-plugins.md](tracking-plugins.md#a-list-of-devices). A plugin can
+have one such option, and it must have a `source`.
+
+The plugin gets the choice in its `config` object as text, which is one of these:
+
+- `""`: the user picked **Automatic**. Use the first device that you find.
+- The `id` of a device. Look up its current address when you open it.
+- The text that the user typed, such as `192.168.1.50` or `http://192.168.1.50:81/stream`.
+
+A new choice takes effect at once: the runtime closes the camera, makes the source plugin again with the new `config`
+and opens it. The model plugin keeps the config that it got at start. The other settings of a mouth plugin need a
+restart of the runtime.
 
 ## Settings
 

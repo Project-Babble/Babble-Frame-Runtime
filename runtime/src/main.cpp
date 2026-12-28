@@ -1,6 +1,7 @@
 // The Babble mouth and eye tracking runtime for the Steam Frame, which stops at EOF on fd 3 or at SIGTERM.
 
 #include "babble_version.h"
+#include "camera/device_finder.h"
 #include "camera/tracking_source.h"
 #include "camera/usb/babble_usb_source.h"
 #include "camera/usb/uvc.h"
@@ -305,7 +306,8 @@ ui::ModuleOption module_option_row(const json &o, const std::string &id, const j
     ui::ModuleOption opt;
     opt.id = id;
     opt.label = o.value("label", o.value("id", o.value("key", "")));
-    opt.text = o.value("kind", "choice") == "text";
+    opt.text = o.value("kind", "choice") != "choice";
+    opt.device = o.value("kind", "") == "device";
     opt.numeric = o.value("numeric", false);
     for (const json &v : o.value("values", json::array()))
         opt.values.push_back(v.dump());
@@ -892,6 +894,16 @@ int main(int argc, char **argv) {
             }
             output_error.clear();
             applied = true;
+            // The camera changes to another device without a restart. Other settings wait, because the model gets them too.
+            if (o != p.device_option() || !mouth_plugin || mouth_plugin->id != p.id)
+                continue;
+            json next = mouth_plugin_config;
+            next[o->at("id").get<std::string>()] = value;
+            for (auto &s : sources)
+                if (s.name == "face" && next != mouth_plugin_config && s.src->set_option("config", next)) {
+                    mouth_plugin_config = next;
+                    break;
+                }
         }
         if (id.starts_with("/outputs/") && value.is_boolean() &&
             std::any_of(sinks.begin(), sinks.end(), [&](const SinkEntry &k) { return "/outputs/" + k.output == id; })) {
@@ -986,6 +998,13 @@ int main(int argc, char **argv) {
             apply_setting("/outputs/" + id, on, Origin::Dashboard);
         else if (on != plugin_on(*p))   // Without the plugin, the default mouth source of the build tracks the mouth.
             select_mouth_source(on ? ui::plugin_mouth_source(id) : BABBLE_FRUNK_MOUTH ? "frunk" : "usb");
+    };
+    // Searches for the devices that a plugin can use. The code of a plugin that is off must not run.
+    DeviceFinder device_finder(thread_spec(threads, "net", "bbl-scan"));
+    auto scan_devices = [&](const std::string &id) {
+        const PluginPackage *p = find_package(packages, id);
+        if (p && p->usable() && p->device_option() && plugin_on(*p))
+            device_finder.scan(id, p->source, plugin_settings(*p));
     };
     // Reads the plugin folders again. The new output plugins work without a restart.
     auto rescan_plugins = [&] {
@@ -1491,6 +1510,8 @@ int main(int argc, char **argv) {
                 remove_plugin(id);
             if (dashboard->take_plugin_rescan_request())
                 rescan_plugins();
+            if (const std::string id = dashboard->take_device_scan_request(); !id.empty())
+                scan_devices(id);
             if (dashboard->take_camera_refresh_request())
                 refresh_usb_cameras();
             if (const int v = dashboard->take_verbose_request(); v >= 0) {
@@ -1705,9 +1726,19 @@ int main(int argc, char **argv) {
                         }
                 } else {
                     const json values = plugin_settings(p);
-                    for (const json &o : p.options)
-                        row.options.push_back(module_option_row(o, "/plugins/" + p.id + "/" + o["id"].get<std::string>(),
-                                                                values[o["id"].get<std::string>()]));
+                    for (const json &o : p.options) {
+                        const std::string key = o["id"].get<std::string>();
+                        row.options.push_back(module_option_row(o, "/plugins/" + p.id + "/" + key, values[key]));
+                        ui::ModuleOption &opt = row.options.back();
+                        if (const auto found = opt.device ? device_finder.result() : DeviceFinder::Result{};
+                            found.plugin == p.id) {
+                            for (const auto &d : found.devices)
+                                opt.devices.push_back({d.id, d.label, d.detail, d.found});
+                            opt.scanning = found.scanning;
+                            opt.scanned = found.scanned;
+                            opt.scan_error = found.error;
+                        }
+                    }
                     if (row.on && !plugin_runs) {
                         row.health = ui::Health::Starting;
                         row.status = "Starts after a restart";
@@ -1740,7 +1771,14 @@ int main(int argc, char **argv) {
                         row.health = worst.health;
                         row.status = &worst == &camera && f.health == ui::Health::Working
                                          ? "Tracking · " + std::to_string(std::lround(f.hz)) + " Hz" : worst.status;
-                        row.parts = {camera, model};
+                        // Show only the parts that the plugin brings. The built-in model needs no row of its own.
+                        if (p.model.empty()) {
+                            if (f.health == ui::Health::Working && camera.health == ui::Health::Working)
+                                camera.status = row.status;
+                            row.parts = {camera};
+                        } else {
+                            row.parts = {camera, model};
+                        }
                         if (worst.health == ui::Health::Fault) {   // The front page shows the cause too.
                             st.mouth.health = ui::Health::Fault;
                             st.mouth.detail = worst.status;
@@ -1846,6 +1884,7 @@ int main(int argc, char **argv) {
         _exit(1);
     }).detach();
     dashboard->stop();
+    device_finder.stop();
     capture_server.close();
     for (auto &s : sources)
         s.src->set_frame_tap(nullptr);   // The recorder stops with the sinks.

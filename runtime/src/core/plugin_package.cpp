@@ -64,6 +64,7 @@ std::string check_options(json &options) {
     if (!options.is_array())
         return "plugin.json: \"options\" is not a list";
     std::set<std::string> ids;
+    int devices = 0;
     for (json &o : options) {
         if (!o.is_object() || !o.contains("id") || !o["id"].is_string() || !valid_id(o["id"].get<std::string>()))
             return "plugin.json: an option has no valid \"id\"";
@@ -76,10 +77,18 @@ std::string check_options(json &options) {
         if (!error.empty())
             return error;
         const std::string kind = o.value("kind", "choice"), validate = o.value("validate", "");
-        if (kind != "choice" && kind != "text")
+        if (kind != "choice" && kind != "text" && kind != "device")
             return where + "has an unknown \"kind\"";
         if (o.contains("numeric") && !o["numeric"].is_boolean())
             return where + "has a \"numeric\" that is not true or false";
+        if (kind == "device") {   // Without a choice, the plugin picks a device by itself.
+            if (o.value("numeric", false))
+                return where + "is a device, which cannot be a number";
+            if (devices++)
+                return "plugin.json has more than one option of the kind \"device\"";
+            if (!o.contains("default"))
+                o["default"] = "";
+        }
         if (!validate.empty() && (kind != "text" || (validate != "port" && validate != "ipv4")))
             return where + "has an unknown \"validate\"";
         if (validate == "port")
@@ -177,6 +186,8 @@ std::string read_manifest(PluginPackage &p) {
     }
     p.options = j.value("options", json::array());
     error = check_options(p.options);
+    if (error.empty() && p.device_option() && p.source.empty())
+        error = "plugin.json: an option of the kind \"device\" needs a \"source\"";
     if (!error.empty())
         p.options = json::array();
     return error;
@@ -187,6 +198,13 @@ std::string read_manifest(PluginPackage &p) {
 const json *PluginPackage::option(const std::string &option_id) const {
     for (const json &o : options)
         if (o["id"] == option_id)
+            return &o;
+    return nullptr;
+}
+
+const json *PluginPackage::device_option() const {
+    for (const json &o : options)
+        if (o.value("kind", "") == "device")
             return &o;
     return nullptr;
 }
@@ -243,6 +261,8 @@ std::string option_error(const json &opt, const json &value) {
         return "not a number";
     if (!opt.value("numeric", false) && !value.is_string())
         return "not text";
+    if (kind == "device" && value.get_ref<const std::string &>().size() > kMaxText)
+        return "too long";
     if (validate == "port" && !value.is_number_integer())
         return "not a number";
     if (validate == "ipv4" && !value.is_string())

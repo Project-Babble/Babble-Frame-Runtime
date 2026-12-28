@@ -310,6 +310,49 @@ int main(int argc, char **argv) {
     view.render(c, frame_only, choices, std::nullopt);
     save(c, "outputs_frame");
 
+    // Show a plugin with a device list, and the list while it searches, with results, empty and with a typed address.
+    {
+        Status wifi = tracking;
+        wifi.plugins_dir = "/home/steamos/.local/share/babble-frame-runtime/plugins";
+        PluginRow p{.id = "wifi", .label = "Wireless Camera", .version = "1.0", .hint = "Tracks the mouth over Wi-Fi.",
+                    .mouth = true, .on = true, .removable = true, .health = Health::Working, .status = "Tracking"};
+        p.parts = {{"Camera", "Tracking \u00b7 60 Hz", Health::Working}};
+        ModuleOption camera;
+        camera.id = "/plugins/wifi/camera";
+        camera.label = "Wireless Camera";
+        camera.text = camera.device = true;
+        camera.scanning = true;
+        camera.value = "face-01";
+        camera.devices = {{"face-01", "Demo Face Camera", "192.0.2.50 \u00b7 MJPEG", true}};
+        p.options = {camera};
+        wifi.plugins = {p};
+        view.set_shown_plugin("wifi");
+        view.set_page(DashboardView::Page::Plugin);
+        view.render(c, wifi, choices, std::nullopt);
+        save(c, "plugin_device");
+        Status lost = wifi;   // The plugin has its own model, and its camera does not answer.
+        lost.plugins[0].parts = {{"Camera", "The camera does not answer", Health::Fault}, {"Model", "Ready", Health::Fault}};
+        view.render(c, lost, choices, std::nullopt);
+        save(c, "plugin_device_fault");
+        lost.plugins[0].on = false;
+        lost.plugins[0].parts.clear();
+        view.render(c, lost, choices, std::nullopt);
+        save(c, "plugin_device_off");
+        view.set_page(DashboardView::Page::Devices);
+        view.render(c, wifi, choices, std::nullopt);
+        save(c, "devices_scanning");
+        ModuleOption &o = wifi.plugins[0].options[0];
+        o.scanning = false;
+        o.scanned = true;
+        o.devices.push_back({"cam-02", "Demo UDP Camera", "192.0.2.62 \u00b7 UDP", true});
+        view.render(c, wifi, choices, Point{600, 385});
+        save(c, "devices");
+        o.value = "http://192.0.2.70:81/stream";
+        o.devices.clear();
+        view.render(c, wifi, choices, std::nullopt);
+        save(c, "devices_typed");
+    }
+
     // Measure the render cost for each redraw on the dashboard thread.
     {
         view.set_page(DashboardView::Page::Home);

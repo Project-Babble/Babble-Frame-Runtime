@@ -20,7 +20,7 @@ namespace babble {
 // This class owns the capture thread, the retries and the pauses, and the plugin only opens and reads its device.
 class PluginSource : public ITrackingSource {
 public:
-    enum class State { Disabled, Waiting, Running, Stopping, Backoff, Paused };
+    enum class State { Disabled, Waiting, Running, Stopping, Backoff, Paused, Refused };
 
     PluginSource(const nlohmann::json &cfg, SourceDeps deps);
     ~PluginSource() override;
@@ -28,6 +28,9 @@ public:
     bool init();
 
     void tick(uint64_t now_ns) override;
+    // The option "config" gives the plugin a new config object. The next ticks close the device, make the instance
+    // again and open the device.
+    bool set_option(const std::string &key, const nlohmann::json &value) override;
     void shutdown() override;
     void set_process_fps(double fps) override;
     void set_tracking(bool on) override;
@@ -47,6 +50,9 @@ private:
     static int host_stopping(void *ctx);
     static void host_submit(void *ctx, const babble_image_v1 *left, const babble_image_v1 *right, uint64_t capture_ns);
 
+    // Makes the plugin instance from the config, or sets last_error_ and returns false.
+    bool make_instance();
+    void apply_config();     // Call this only while no capture thread runs.
     void begin();
     void run();              // The capture thread.
     Result capture();
@@ -90,6 +96,7 @@ private:
     uint64_t started_ns_ = 0, retry_at_ns_ = 0, backoff_ns_ = 0, backoff_min_ns_ = 0, backoff_max_ns_ = 0;
     std::string last_error_;
     bool logged_waiting_ = false;
+    bool new_config_ = false;   // True if the instance does not have the last config yet.
 
     RateStat frames_, processed_;
     Counter restarts_, pool_exhausted_;

@@ -292,6 +292,8 @@ void DashboardView::render(Canvas &c, const Status &status, const std::vector<Ch
         render_plugins(c, status);
     } else if (page_ == Page::Plugin) {
         render_plugin(c, status);
+    } else if (page_ == Page::Devices) {
+        render_devices(c, status);
     } else {
         render_settings(c, choices, status);
     }
@@ -1072,8 +1074,19 @@ void DashboardView::render_plugin(Canvas &c, const Status &s) {
     regular_.draw(c, kMargin, 142, fit(regular_, line, 21, W - 2 * kMargin), 21, line_color);
 
     std::vector<PluginRow::Part> parts = p.parts;
-    if (parts.empty())
+    // The row that picks the device also shows the status of the camera, so the camera needs no other row.
+    std::optional<PluginRow::Part> camera;
+    if (std::any_of(p.options.begin(), p.options.end(), [](const ModuleOption &o) { return o.device; })) {
+        const auto at = std::find_if(parts.begin(), parts.end(), [](const auto &part) { return part.label == "Camera"; });
+        if (at != parts.end()) {
+            camera = *at;
+            parts.erase(at);
+        } else if (p.on) {
+            camera = PluginRow::Part{"Camera", p.status, p.health};
+        }
+    } else if (parts.empty()) {
         parts.push_back({"Status", p.status, p.health});
+    }
     const float top = 160, bottom = H - kListBelow;
     const size_t rows = parts.size() + p.options.size() + !p.broken;
     const float row_h = std::clamp(std::floor((bottom - top) / float(rows)), 80.0f, 116.0f);
@@ -1090,6 +1103,21 @@ void DashboardView::render_plugin(Canvas &c, const Status &s) {
         y += row_h;
     }
     for (const ModuleOption &o : p.options) {
+        if (o.device) {
+            std::string current = o.value.empty() ? "Automatic" : o.value;
+            for (const PluginDevice &d : o.devices)
+                if (d.id == o.value)
+                    current = d.label;
+            render_link_row(c, y, row_h, Icon::Camera, fit(medium_, o.label, 26, 900), camera ? "" : current,
+                            Hit::OpenDevices);
+            // The page searches when it opens, but the code of a plugin that is off must not run.
+            hits_.back().text = p.on ? p.id : "";
+            if (camera)
+                render_status_line(c, kMargin + 80, y + 83 - shift, camera->health,
+                                   fit(regular_, current, 21, 420) + " \u00b7 " + camera->status, W - 2 * kMargin - 140);
+            y += row_h;
+            continue;
+        }
         const float tx = render_block(c, y, Icon::Settings, row_h);
         const float left = render_module_option(c, W - kMargin - 16, y + row_h / 2 - 34, o);
         medium_.draw(c, tx, y + row_h / 2 + 7, fit(medium_, o.label, 26, left - tx - 24), 26, kText);
@@ -1120,6 +1148,94 @@ void DashboardView::render_plugin(Canvas &c, const Status &s) {
         note = "To remove this plugin, turn it off first.";
     }
     regular_.draw(c, 150, H - 77, fit(regular_, note, 22, right - 150), 22, kMuted);
+}
+
+void DashboardView::render_devices(Canvas &c, const Status &s) {
+    const float W = float(c.width());
+    const PluginRow *p = nullptr;
+    const ModuleOption *o = nullptr;
+    for (const PluginRow &row : s.plugins)
+        for (const ModuleOption &opt : row.options)
+            if (row.id == shown_plugin_ && opt.device) {
+                p = &row;
+                o = &opt;
+            }
+    if (!o) {   // The plugin was removed or changed.
+        page_ = Page::Plugin;
+        render_plugin(c, s);
+        return;
+    }
+    render_back(c, fit(medium_, o->label, 32, 780).c_str());
+    if (p->on) {
+        const Rect b = render_button(c, W - kMargin, 42, o->scanning ? "Scanning\u2026" : "Scan", false);
+        if (!o->scanning) {
+            Hit h{Hit::ScanDevices, b};
+            h.text = p->id;
+            hits_.push_back(h);
+        }
+    }
+    const bool none = std::none_of(o->devices.begin(), o->devices.end(), [](const PluginDevice &d) { return d.found; });
+    std::string line = "Pick the device that the plugin uses.";
+    Color color = kMuted;
+    if (!s.output_error.empty() && s.output_error_id == o->id) {
+        line = s.output_error;
+        color = kRed;
+    } else if (!p->on) {
+        line = "Turn the plugin on to search for devices.";
+    } else if (o->scanning) {
+        line = "Searching for devices\u2026";
+    } else if (!o->scan_error.empty()) {
+        line = o->scan_error;
+        color = kRed;
+    } else if (o->scanned && none) {
+        line = "No devices found. Check that the device is on, then scan again or enter its address.";
+    } else if (!s.restart_note.empty()) {
+        line = s.restart_note;
+        color = kAmber;
+    }
+    regular_.draw(c, kMargin, 142, fit(regular_, line, 21, W - 2 * kMargin), 21, color);
+
+    struct Row {
+        std::string id, label, detail;
+        bool edit = false;   // True for the row that opens the keyboard.
+    };
+    std::vector<Row> rows{{"", "Automatic", "The plugin picks a device by itself."}};
+    bool listed = o->value.empty();
+    const std::string gone = o->scanning ? "Searching\u2026" : o->scanned ? "Not in the last scan" : "";
+    for (const PluginDevice &d : o->devices) {
+        // A device that is gone stays only while it is the choice of the user.
+        if (!d.found && !o->scanning && d.id != o->value)
+            continue;
+        rows.push_back({d.id, d.label, d.found ? d.detail : gone});
+        listed = listed || d.id == o->value;
+    }
+    if (!listed)   // The user typed this address, or no scan found the device yet.
+        rows.push_back({o->value, o->value, gone});
+    rows.push_back({"", "Enter Address", "For a device that the scan does not find.", true});
+
+    const float row_h = 92;
+    float y = begin_list(c, 160, float(c.height()) - kListBelow, row_h * float(rows.size()));
+    for (const Row &r : rows) {
+        const Rect box{kMargin, y, W - 2 * kMargin, row_h - 12};
+        const bool on = !r.edit && r.id == o->value;
+        c.fill_rect(box, on || hovered(box) ? kCardHover : kCard, 6);
+        if (on) {   // Draw a check mark.
+            c.line(box.x + 26, box.y + 42, box.x + 38, box.y + 54, 5, kAccent);
+            c.line(box.x + 38, box.y + 54, box.x + 60, box.y + 28, 5, kAccent);
+        }
+        const float tx = box.x + 84, text_w = box.x + box.w - 24 - tx;
+        medium_.draw(c, tx, box.y + (r.detail.empty() ? 50 : 36), fit(medium_, r.label, 30, text_w), 30, kText);
+        regular_.draw(c, tx, box.y + 68, fit(regular_, r.detail, 23, text_w), 23, kMuted);
+        if (r.edit) {
+            Hit h{Hit::EditText, box};
+            h.text = o->id;
+            hits_.push_back(h);
+        } else {
+            hit_setting(box, o->id, nlohmann::json(r.id).dump());
+        }
+        y += row_h;
+    }
+    end_list(c);
 }
 
 // Draws the PC address and one row for each output module, with its switch, its settings and its status.
@@ -1507,6 +1623,7 @@ DashboardView::ClickResult DashboardView::click(Point p) {
                     : page_ == Page::CameraOptions  ? Page::Cameras
                     : page_ == Page::Cameras        ? Page::Mouth
                     : page_ == Page::Plugin         ? Page::Plugins
+                    : page_ == Page::Devices        ? Page::Plugin
                     : page_ == Page::Settings       ? Page::Home
                                                     : Page::Settings;
             out.redraw = true;
@@ -1532,6 +1649,17 @@ DashboardView::ClickResult DashboardView::click(Point p) {
             restart_armed_until_ns_ = remove_armed_until_ns_ = 0;
             shown_plugin_ = h.text;
             page_ = Page::Plugin;
+            out.redraw = true;
+            break;
+        case Hit::OpenDevices:
+            restart_armed_until_ns_ = remove_armed_until_ns_ = 0;
+            page_ = Page::Devices;
+            if (!h.text.empty())
+                out.scan_devices = h.text;
+            out.redraw = true;
+            break;
+        case Hit::ScanDevices:
+            out.scan_devices = h.text;
             out.redraw = true;
             break;
         case Hit::PluginSwitch:

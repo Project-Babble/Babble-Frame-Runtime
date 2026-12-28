@@ -66,6 +66,13 @@ struct LinkReading {
     bool operator==(const LinkReading &) const = default;
 };
 
+// One device that a plugin can use.
+struct PluginDevice {
+    std::string id{}, label{}, detail{};
+    bool found = false;   // True if the last search found it.
+    bool operator==(const PluginDevice &) const = default;
+};
+
 // One setting of an output module, which shows in the row of the module on the Outputs page.
 struct ModuleOption {
     std::string id, label;    // The id is the JSON pointer of the setting.
@@ -73,6 +80,11 @@ struct ModuleOption {
     bool numeric = false;     // The keyboard text of a numeric setting is sent as a number.
     std::vector<std::string> values, labels;   // The choices as JSON text, with one label for each.
     std::string value;        // The current value: JSON text for a choice, or the text that the setting shows.
+    // A device setting is also a text setting. It opens a page with the devices that the plugin found.
+    bool device = false;
+    std::vector<PluginDevice> devices{};
+    bool scanning = false, scanned = false;
+    std::string scan_error{};
     bool operator==(const ModuleOption &) const = default;
 };
 
@@ -236,7 +248,7 @@ public:
     static constexpr int kWidth = 1200, kHeight = 750, kThumb = 128;
     enum class Page {
         Home, Settings, Cameras, Diagnostics, Outputs, Eye, EyeSources, EyeModifiers, Mouth, CameraOptions,
-        CameraResolution, Plugins, Plugin
+        CameraResolution, Plugins, Plugin, Devices
     };
 
     bool load_fonts(const std::filesystem::path &dir);   // Loads NotoSans-Regular.ttf and NotoSans-Medium.ttf.
@@ -268,6 +280,7 @@ public:
         std::optional<std::pair<std::string, bool>> plugin_switch;   // The plugin id and the new on/off value.
         std::optional<std::string> remove_plugin;                    // The id of the plugin to delete.
         bool rescan_plugins = false;
+        std::optional<std::string> scan_devices;   // The id of the plugin whose devices the runtime must search for.
     };
     // Finds the element at p in the last render.
     ClickResult click(Point p);
@@ -304,7 +317,8 @@ private:
             Cog, Back, Option, Toggle, Visualizer, Restart, MouthSource, OpenCameras, Camera, Refresh,
             OpenDiagnostics, Verbose, WriteDiagnostics, CapturePrimary, CaptureRemove, Update, OpenOutputs,
             OutputSetting, EditText, OpenEye, OpenMouth, OpenCameraOptions, OpenResolution, OpenEyeSources,
-            OpenEyeModifiers, OpenPlugins, OpenPlugin, PluginSwitch, RemovePlugin, RescanPlugins
+            OpenEyeModifiers, OpenPlugins, OpenPlugin, PluginSwitch, RemovePlugin, RescanPlugins,
+            OpenDevices, ScanDevices
         } kind;
         Rect rect;
         size_t choice = 0;   // The choice index for Option, or the feed index for Toggle.
@@ -330,6 +344,8 @@ private:
     void render_outputs(Canvas &c, const Status &s);
     void render_plugins(Canvas &c, const Status &s);
     void render_plugin(Canvas &c, const Status &s);
+    // Draws the devices that the shown plugin found, and the row to type an address.
+    void render_devices(Canvas &c, const Status &s);
     // Draws the button that restarts the runtime for a change that waits, with the note under the title of the page.
     void render_apply_button(Canvas &c, const Status &s);
     void render_status_line(Canvas &c, float x, float baseline, Health health, const std::string &text, float max_w);
@@ -373,7 +389,7 @@ private:
     struct Scroll {
         float y = 0, target = 0;   // The pixels above the top of the list, now and at the end of the movement.
     };
-    std::array<Scroll, size_t(Page::Plugin) + 1> scroll_{};   // One for each page, so that Back finds its place again.
+    std::array<Scroll, size_t(Page::Devices) + 1> scroll_{};   // One for each page, so that Back finds its place again.
     float scroll_max_ = 0;            // The limit for the list of the last render, or 0 if it does not scroll.
     uint64_t scroll_at_ns_ = 0;       // The time of the last movement step, or 0 if the list does not move.
     std::optional<Rect> list_;        // The area of the list while a page draws it.

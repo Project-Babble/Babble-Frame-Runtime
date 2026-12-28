@@ -966,3 +966,102 @@ TEST_CASE("the Outputs and Resolution lists show all of their rows by scrolling"
         CHECK(found.size() == (page == DashboardView::Page::Outputs ? 9 : 15));
     }
 }
+
+TEST_CASE("the device page lists what a plugin found, scans and takes an address") {
+    DashboardView view;
+    REQUIRE(view.load_fonts(kFonts));
+    Canvas c(DashboardView::kWidth, DashboardView::kHeight);
+    Status s{true, Worn::Yes, on(Health::Working, 120), on(Health::Working, 90)};
+    s.plugins_dir = "/plugins";
+    PluginRow p{.id = "wifi", .label = "Wireless", .mouth = true, .on = true, .status = "Off"};
+    ModuleOption camera;
+    camera.id = "/plugins/wifi/camera";
+    camera.label = "Camera";
+    camera.text = camera.device = true;
+    p.options = {camera};
+    s.plugins = {p};
+    ModuleOption &o = s.plugins[0].options[0];
+    auto render = [&] { view.render(c, s, rates(), std::nullopt); };
+    const float W = DashboardView::kWidth;
+    const Point scan{W - 56 - 40, 74};
+    // Returns the value that a click on a row of the list sets, or "edit" for the keyboard, or "-" for nothing.
+    auto row = [&](int i) -> std::string {
+        const auto r = view.click({400, 160 + 92.f * float(i) + 40});
+        if (r.edit_text)
+            return *r.edit_text == camera.id ? "edit" : "wrong id";
+        if (!r.output_setting || r.output_setting->first != camera.id)
+            return "-";
+        return nlohmann::json::parse(r.output_setting->second).get<std::string>();
+    };
+
+    // The row on the page of the plugin opens the list and starts a search.
+    view.set_shown_plugin("wifi");
+    view.set_page(DashboardView::Page::Plugin);
+    render();
+    // It is the first row, because it also shows the status of the camera. A model of the plugin has a row above it.
+    s.plugins[0].parts = {{"Camera", "Tracking", Health::Working}, {"Model", "Ready", Health::Working}};
+    render();
+    CHECK_FALSE(view.click({400, 160 + 58}).redraw);
+    CHECK(view.click({400, 160 + 116 + 58}).scan_devices == "wifi");
+    REQUIRE(view.page() == DashboardView::Page::Devices);
+    s.plugins[0].parts.pop_back();
+    view.set_page(DashboardView::Page::Plugin);
+    render();
+    CHECK(view.click({400, 160 + 58}).scan_devices == "wifi");
+    REQUIRE(view.page() == DashboardView::Page::Devices);
+    render();
+    CHECK(row(0) == "");
+    CHECK(row(1) == "edit");
+    CHECK(row(2) == "-");
+    CHECK(view.click(scan).scan_devices == "wifi");
+
+    // While a search runs, there is no second one, and the devices that it found are there.
+    o.scanning = true;
+    o.devices = {{"cam1", "Camera 1", "192.0.2.1", true}, {"cam2", "Camera 2", "", false}};
+    render();
+    CHECK_FALSE(view.click(scan).scan_devices);
+    CHECK(row(1) == "cam1");
+    CHECK(row(2) == "cam2");
+    CHECK(row(3) == "edit");
+
+    // After it, a device that is gone is only there if the user picked it.
+    o.scanning = false;
+    o.scanned = true;
+    render();
+    CHECK(row(1) == "cam1");
+    CHECK(row(2) == "edit");
+    o.value = "cam2";
+    render();
+    CHECK(row(2) == "cam2");
+    CHECK(row(3) == "edit");
+
+    // An address that the user typed has its own row.
+    o.value = "http://192.0.2.7/\"stream\"";
+    render();
+    CHECK(row(2) == o.value);
+    CHECK(row(3) == "edit");
+
+    // A plugin that is off keeps the list but cannot search.
+    s.plugins[0].on = false;
+    render();
+    CHECK_FALSE(view.click(scan).scan_devices);
+    CHECK(row(1) == "cam1");
+    view.click({60, 70});
+    REQUIRE(view.page() == DashboardView::Page::Plugin);
+    render();
+    CHECK_FALSE(view.click({400, 160 + 58}).scan_devices);
+    CHECK(view.page() == DashboardView::Page::Devices);
+
+    // A long list scrolls to its last row.
+    for (int i = 0; i < 20; i++)
+        o.devices.push_back({"n" + std::to_string(i), "N", "", true});
+    render();
+    view.scroll(-40);
+    settle(view);
+    render();
+    CHECK(view.click({400, 580}).edit_text == camera.id);
+
+    s.plugins.clear();   // The plugin was removed.
+    render();
+    CHECK(view.page() == DashboardView::Page::Plugins);
+}

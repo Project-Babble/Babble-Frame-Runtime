@@ -40,6 +40,7 @@ add_library(babble_core STATIC
     src/camera/eye/scan/dma_arena.cpp
     src/camera/eye/scan/eye_ring.cpp
     src/camera/eye/scan/scan_eye_source.cpp
+    src/camera/device_finder.cpp
     src/camera/plugin_source.cpp
     src/camera/tracking_source.cpp
     src/camera/usb/babble_usb_source.cpp

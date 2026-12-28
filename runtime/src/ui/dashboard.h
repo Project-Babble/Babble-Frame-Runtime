@@ -78,6 +78,8 @@ public:
     bool take_plugin_rescan_request() { return plugin_rescan_request_.exchange(false); }
     // Returns the id of the plugin that the user removed on its page, or "".
     std::string take_plugin_removal();
+    // Returns the id of the plugin whose devices the runtime must search for, or "".
+    std::string take_device_scan_request();
 
 private:
     void run();
@@ -114,7 +116,7 @@ private:
     std::atomic<bool> capture_check_request_{false};
     std::atomic<bool> update_request_{false};
     std::atomic<bool> plugin_rescan_request_{false};
-    std::string plugin_removal_;   // Lock mutex_ to use this.
+    std::string plugin_removal_, device_scan_;   // Lock mutex_ to use these.
     bool drawn_restart_armed_ = false;
 
     // Only the dashboard thread uses these members.

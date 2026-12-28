@@ -158,13 +158,16 @@ void Dashboard::open_keyboard(const std::string &id) {
                     label = p.label + " " + o.label;
                     current = o.value;
                     numeric = o.numeric;
+                    // The id of a found device is not an address that the user can edit.
+                    if (std::any_of(o.devices.begin(), o.devices.end(), [&](const auto &d) { return d.id == o.value; }))
+                        current.clear();
                 }
     }
     vr::EVROverlayError err = vr::VROverlayError_None;
     vr_->with_vr([&] {
         err = vr::VROverlay()->ShowKeyboardForOverlay(main_, vr::k_EGamepadTextInputModeNormal,
                                                        vr::k_EGamepadTextInputLineModeSingleLine,
-                                                       vr::KeyboardFlag_Modal, label.c_str(), 64, current.c_str(), 0);
+                                                       vr::KeyboardFlag_Modal, label.c_str(), 200, current.c_str(), 0);
     });
     if (err != vr::VROverlayError_None) {
         LOG.warn("dashboard: cannot open the keyboard for %s (%d)", id.c_str(), int(err));
@@ -182,6 +185,11 @@ std::vector<std::pair<std::string, nlohmann::json>> Dashboard::take_changes() {
 std::string Dashboard::take_plugin_removal() {
     std::lock_guard<std::mutex> lock(mutex_);
     return std::exchange(plugin_removal_, {});
+}
+
+std::string Dashboard::take_device_scan_request() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::exchange(device_scan_, {});
 }
 
 bool Dashboard::create_overlays() {
@@ -431,6 +439,8 @@ void Dashboard::run() {
             }
             if (r.remove_plugin)
                 plugin_removal_ = *r.remove_plugin;
+            if (r.scan_devices)
+                device_scan_ = *r.scan_devices;
             if (r.output_setting) {
                 try {
                     apply_output_setting(r.output_setting->first, nlohmann::json::parse(r.output_setting->second));
